@@ -29,11 +29,11 @@ export interface PushNotificationPayload {
   data?: Record<string, any>;
 }
 
-// Chaves VAPID padrão do sistema NovaesWeb (para fallback resiliente quando variáveis de ambiente não forem injetadas no host)
+// Chave pública VAPID (pública por definição, pode ficar no código).
 export const DEFAULT_VAPID_PUBLIC_KEY =
   'BI07ZQtHW3jjOz1BoDHw8QXL1tjmF1ZxVln2MZSUClRE4Bb4BOU-ahEEqUQkVK9JSeV4ja9enmR3CErXrviab3c';
-export const DEFAULT_VAPID_PRIVATE_KEY =
-  'NtO_xCaK1aYyWdCxiCICxuM_2TRZtlKi8uVETK7uEY4';
+// Sem fallback de chave privada: VAPID_PRIVATE_KEY vem somente do ambiente no servidor.
+// Nunca commitar valor real aqui nem no .env.example.
 export const DEFAULT_VAPID_SUBJECT =
   'mailto:contato@novaesweb.com.br';
 
@@ -44,7 +44,7 @@ function ensureVapidConfig(): boolean {
   if (vapidConfigured) return true;
 
   const publicKey = (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY || DEFAULT_VAPID_PUBLIC_KEY).trim();
-  const privateKey = (process.env.VAPID_PRIVATE_KEY || DEFAULT_VAPID_PRIVATE_KEY).trim();
+  const privateKey = (process.env.VAPID_PRIVATE_KEY || '').trim();
   const subject = (process.env.VAPID_SUBJECT || DEFAULT_VAPID_SUBJECT).trim();
 
   if (!publicKey || !privateKey) {

@@ -56,14 +56,20 @@ test('3. getVapidPublicKey respeita NEXT_PUBLIC_VAPID_PUBLIC_KEY quando configur
   assert.equal(key, 'custom-override-key');
 });
 
-test('4. isWebPushEnabled inicializa VAPID com as chaves padrão quando env está vazio', () => {
-  const { mod, getVapidDetails } = loadModule({});
+test('4. isWebPushEnabled usa VAPID_PRIVATE_KEY do ambiente (sem fallback no codigo)', () => {
+  const { mod, getVapidDetails } = loadModule({ VAPID_PRIVATE_KEY: 'test-private-key' });
   const enabled = mod.isWebPushEnabled();
   assert.equal(enabled, true);
   const details = getVapidDetails();
   assert.ok(details);
   assert.equal(details.pub, mod.DEFAULT_VAPID_PUBLIC_KEY);
-  assert.equal(details.priv, mod.DEFAULT_VAPID_PRIVATE_KEY);
+  assert.equal(details.priv, 'test-private-key');
+});
+
+test('4b. isWebPushEnabled retorna false sem VAPID_PRIVATE_KEY no ambiente', () => {
+  const { mod } = loadModule({});
+  const enabled = mod.isWebPushEnabled();
+  assert.equal(enabled, false);
 });
 
 test('5. isWebPushEnabled respeita ENABLE_WEB_PUSH=false', () => {
