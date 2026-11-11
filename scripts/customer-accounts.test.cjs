@@ -32,7 +32,8 @@ function fixture(){
  const compile=p=>ts.transpileModule(fs.readFileSync(p,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020,esModuleInterop:true}}).outputText;
  function mod(path,imports){const exports={};vm.runInNewContext(compile(path),{exports,require:name=>imports?.[name]||require(name),process:{env:{NODE_ENV:'test',NEXT_PUBLIC_STORE_ID:'store_bella_pizza',ADMIN_SESSION_SECRET:'test-secret-never-production-'.repeat(3)}},Date,Map,Set,Number,Math,JSON,console,Buffer});return exports;}
  const timeline=mod('src/lib/logistics/order-timeline.ts');
- const api=mod('src/lib/customer-accounts.ts',{'@/lib/supabase/server':{supabaseAdmin},'@/lib/logistics/order-timeline':timeline,'@/lib/logistics/state-store':{readLogisticsState:async()=>({state,revision:1})}});
+ const fulfillment=mod('src/lib/order-fulfillment.ts');
+ const api=mod('src/lib/customer-accounts.ts',{'@/lib/supabase/server':{supabaseAdmin},'@/lib/order-fulfillment':fulfillment,'@/lib/logistics/order-timeline':timeline,'@/lib/logistics/state-store':{readLogisticsState:async()=>({state,revision:1})}});
  const request=token=>({cookies:{get:()=>token?{value:token}:null},headers:{get:key=>key==='origin'?'https://shop.test':key==='x-forwarded-for'?'127.0.0.1':null},nextUrl:new URL('https://shop.test/api/customer-account/me')});
  const order={id:'order-a',storeId:'store_bella_pizza',phone:'51999990001',customerName:'Cliente teste',trackingToken:'tk-own',status:'recebido',total:30,itemsSummary:'Item de teste'};
  const tokens=mod('src/lib/auth/tokens.ts');

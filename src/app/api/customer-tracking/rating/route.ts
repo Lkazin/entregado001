@@ -3,19 +3,20 @@ import { supabaseAdmin } from '@/lib/supabase/server';
 import { readLogisticsState, writeLogisticsState } from '@/lib/logistics/state-store';
 import { trackingContext } from '@/lib/logistics/customer-tracking-policy';
 import { timelineStoreKey } from '@/lib/logistics/order-timeline';
+import { corsHeadersFor } from '@/lib/http/request-guards';
 
 export const dynamic = 'force-dynamic';
 
 const headers = {
   'Cache-Control': 'private, no-store, max-age=0',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
-  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type',
+  Vary: 'Origin',
 };
 
-export async function OPTIONS() {
-  return new NextResponse(null, { status: 204, headers });
+export async function OPTIONS(req: NextRequest) {
+  return new NextResponse(null, { status: 204, headers: { ...headers, ...corsHeadersFor(req) } });
 }
 
 export async function GET(req: NextRequest) {

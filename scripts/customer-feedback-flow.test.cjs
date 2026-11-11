@@ -296,7 +296,7 @@ test('7. Filtros do Painel do Lojista por período, entregador e busca', async (
 
 test('8. Aplicativo do Motoboy não tem tela/seção de feedback e opera entregas normalmente', async () => {
   const historyComponentCode = fs.readFileSync(
-    '../painel motoboy/src/components/ScreenHistory.tsx',
+    '../painel-moto/src/components/ScreenHistory.tsx',
     'utf8'
   );
 
@@ -368,6 +368,9 @@ test('9. Resiliência: Avaliação é salva com sucesso mesmo se a tabela order_
       }
       if (id === '@/lib/logistics/order-timeline') {
         return { timelineStoreKey: (s) => s || STORE_A };
+      }
+      if (id === '@/lib/http/request-guards') {
+        return { corsHeadersFor: () => ({}), isOriginAllowed: () => true, resolveAllowedOrigin: () => null };
       }
       throw new Error(`Unexpected import: ${id}`);
     },

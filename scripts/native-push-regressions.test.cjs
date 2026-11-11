@@ -60,8 +60,8 @@ test('logistics CAS keeps subscription fallback and unrelated extension data',as
  const text=fs.readFileSync('src/app/api/v1/logistics/[action]/route.ts','utf8');
  const start=text.indexOf('async function persistLogisticsState('),end=text.indexOf('\nfunction getStoreOrdersPath',start);
  let saved;
- const context={crypto:{randomUUID:()=> 'mutation'},recomputeDriverCounters(){},liveOffers:[],liveAssignments:[],liveOrderProjectionsByStore:{},liveStateVersion:1,persistedStateExtras:{pushSubscriptions:[{endpoint:'fcm:test'}],extension:{enabled:true}},liveSettingsByStore:{},liveDrivers:[],liveTracking:{},databaseRevision:3,writeLogisticsState:async(payload,revision)=>{assert.equal(revision,3);saved=payload;return 4;},mutationRequest:{getStore:()=>undefined},lastLocalLogisticsPersistAt:0,lastMutationId:'',normalizeStoreId:x=>x};
+ const context={crypto:{randomUUID:()=> 'mutation'},recomputeDriverCounters(){},liveOffers:[],liveAssignments:[],liveOrderProjectionsByStore:{},liveStateVersion:1,persistedStateExtras:{pushSubscriptions:[{endpoint:'fcm:test'}],extension:{enabled:true}},liveSettingsByStore:{},liveDrivers:[],liveTracking:{},liveMessages:[],databaseRevision:3,writeLogisticsState:async(payload,revision)=>{assert.equal(revision,3);saved=payload;return 4;},mutationRequest:{getStore:()=>undefined},lastLocalLogisticsPersistAt:0,lastMutationId:'',normalizeStoreId:x=>x};
  vm.runInNewContext(ts.transpileModule(text.slice(start,end)+'\nglobalThis.run=persistLogisticsState;', {compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);
- await context.run(); assert.equal(saved.pushSubscriptions[0].endpoint,'fcm:test'); assert.equal(saved.extension.enabled,true);assert.equal(saved.stateVersion,2);
+ await context.run(); assert.equal(saved.pushSubscriptions[0].endpoint,'fcm:test'); assert.equal(saved.extension.enabled,true);assert.equal(saved.stateVersion,2);assert.ok(Array.isArray(saved.messages),'chat é gravado no estado');assert.equal(saved.messages.length,0);
  assert.match(text,/after\(\(\) => notifyDriversOfNewOffer/);
 });

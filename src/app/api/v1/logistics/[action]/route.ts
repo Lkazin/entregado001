@@ -18,6 +18,8 @@ import { prepareDriverAccount, driverAccountContext, bindAccountMembership } fro
 import { notifyDriversOfNewOffer } from '@/lib/push/web-push-server';
 import { activeAssignmentStatuses, waitingPickupStatuses, pickedUpStatuses, recordStage, mergeStageHistory, projectStoreOrders } from '@/lib/logistics/order-timeline';
 import { automaticDispatchEnabled, isCollectionOrder } from '@/lib/logistics/automatic-dispatch';
+import { corsHeadersFor } from '@/lib/http/request-guards';
+import { buildMessage, messagesForOrder, trimMessages, markRead, unreadCount, normalizeMessageText } from '@/lib/logistics/order-chat';
 
 export const dynamic = 'force-dynamic';
 
@@ -85,6 +87,9 @@ let liveDrivers: any[] = [];
 let liveOffers: any[] = [];
 let liveAssignments: any[] = [];
 let liveTracking: Record<string, LiveDriverLocation> = {};
+// Chat loja <-> entregador, preso ao pedido. Máximo de 200 mensagens por pedido
+// (as mais antigas saem) para o estado não crescer sem limite.
+let liveMessages: any[] = [];
 let liveSettingsByStore: Record<string, StoreLogisticsSettings> = {};
 let liveOrderProjectionsByStore: Record<string, Record<string, any>> = {};
 let liveStateVersion = 0;
@@ -93,6 +98,14 @@ let lastMutationId = '';
 let databaseRevision = 0;
 let persistedStateExtras: Record<string, unknown> = {};
 const mutationRequest = new AsyncLocalStorage<NextRequest>();
+// Origem CORS da requisição atual. Preenchida no GET e no POST (dentro do ALS)
+// para que jsonResponse anexe Access-Control-Allow-Origin sem reescrever as
+// 127 chamadas existentes.
+const requestOrigin = new AsyncLocalStorage<string | null>();
+function activeOrigin(): string | null {
+  return requestOrigin.getStore() ?? null;
+}
+
 
 const gShared = globalThis as unknown as {
   __novaesweb_orders__?: any[];
@@ -346,6 +359,9 @@ async function loadLogisticsState(_forceCloud = false) {
           storeId: normalizeStoreId(o.storeId),
         }));
       }
+      liveMessages = Array.isArray(parsed.messages)
+        ? parsed.messages.filter((m: any) => m && m.id && m.orderId && m.storeId)
+        : [];
       if (Array.isArray(parsed.assignments)) {
         liveAssignments = parsed.assignments.map((a: any) => ({
           ...a,
@@ -387,6 +403,7 @@ async function persistLogisticsState(mutationId?: string): Promise<string> {
       assignments: liveAssignments,
       tracking: liveTracking,
       orderProjectionsByStore: liveOrderProjectionsByStore,
+      messages: liveMessages,
     });
     const req = mutationRequest.getStore();
     const account = req?.headers.get('x-account-session') ? driverAccountContext(req).account : null;
@@ -403,6 +420,7 @@ async function persistLogisticsState(mutationId?: string): Promise<string> {
     liveOffers = [];
     liveAssignments = [];
     liveTracking = {};
+    liveMessages = [];
     liveSettingsByStore = {};
     liveStateVersion = 0;
     liveOrderProjectionsByStore = {};
@@ -769,27 +787,33 @@ function isOfferVisibleToDriver(o: any, auth: { driverId?: string; membershipId?
   return true;
 }
 
+// CORS por origem: o app do entregador (capacitor://localhost, https://localhost)
+// e o site da loja estão na lista de src/lib/http/request-guards.ts.
+// Um "*" fixo permitia qualquer site disparar ofertas e confirmar entregas.
 const corsHeaders: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
   'Access-Control-Allow-Headers':
     'Content-Type, Authorization, x-store-id, x-driver-id, x-invite-code, x-device-fingerprint, x-session-token, x-admin-token, x-idempotency-key, x-account-session',
   'Access-Control-Max-Age': '86400',
+  Vary: 'Origin',
 };
 
-export async function OPTIONS() {
+export async function OPTIONS(req: NextRequest) {
   return new NextResponse(null, {
     status: 204,
-    headers: corsHeaders,
+    headers: { ...corsHeaders, ...corsHeadersFor(req) },
   });
 }
 
+// A origem permitida é resolvida no OPTIONS/preflight e propagada por
+// currentRequestOrigin (AsyncLocalStorage), mantendo as 127 chamadas atuais intactas.
 function jsonResponse(data: any, init?: ResponseInit) {
   return NextResponse.json(data, {
     ...init,
     status: init?.status ?? 200,
     headers: {
       ...corsHeaders,
+      ...(activeOrigin() ? { 'Access-Control-Allow-Origin': activeOrigin()! } : {}),
       'Cache-Control': 'no-store',
       ...((init?.headers as Record<string, string>) || {}),
     },
@@ -801,6 +825,7 @@ const DRIVER_ACTIONS = new Set([
   'route-current', 'history', 'ratings', 'driver-presence', 'shift-end', 'shift-close', 'offer-respond',
   'pickup-confirm', 'route-reorder', 'assignment-withdraw', 'delivery-complete', 'delivery-confirm',
   'delivery-complete-with-pin', 'tracking-location-push', 'tracking-session-start', 'tracking-session-end', 'gate-wait-start',
+  'order-chat', 'order-chat-send',
 ]);
 
 async function authorizeAccountAction(req: NextRequest, action: string) {
@@ -817,6 +842,47 @@ function verifyDriverRequest(req: NextRequest, drivers: any[], body?: any) {
     m.driver_id === auth.driverId && isSameStore(m.store_id, auth.storeId));
   if (!owned) return { valid: false, status: 403, error: 'Este vínculo pertence a outra conta de entregador.' };
   return auth;
+}
+
+/** Pedido só tem chat quando existe oferta ou atribuição para ele nesta loja. */
+function orderHasLogistics(storeId: string, orderId: string): boolean {
+  const key = String(orderId);
+  return liveOffers.some(o => isSameStore(o.storeId, storeId) && String(o.orderId) === key) ||
+    liveAssignments.some(a => isSameStore(a.storeId, storeId) && String(a.orderId) === key);
+}
+
+/** O entregador só conversa sobre pedido que é dele (oferta visível ou entrega atribuída). */
+function driverOwnsOrder(auth: ReturnType<typeof verifyDriverRequest>, storeId: string, orderId: string): boolean {
+  const key = String(orderId);
+  return liveOffers.some(o => isSameStore(o.storeId, storeId) && String(o.orderId) === key && isOfferVisibleToDriver(o, auth, storeId)) ||
+    liveAssignments.some(a => isSameStore(a.storeId, storeId) && String(a.orderId) === key && ownsAssignment(auth, a));
+}
+
+function chatAssignmentId(storeId: string, orderId: string): string | null {
+  const key = String(orderId);
+  const assignment = liveAssignments.find(a => isSameStore(a.storeId, storeId) && String(a.orderId) === key);
+  return assignment ? String(assignment.id || assignment.assignmentId || '') || null : null;
+}
+
+function appendMessage(message: any) {
+  liveMessages = trimMessages([...liveMessages, message]);
+}
+
+function chatResponse(storeId: string, orderId: string, viewer: 'loja' | 'entregador') {
+  return {
+    success: true,
+    action: 'order-chat.list',
+    orderId: String(orderId),
+    messages: messagesForOrder(liveMessages, storeId, String(orderId)).map(message => ({
+      id: message.id,
+      author: message.author,
+      authorName: message.authorName,
+      text: message.text,
+      createdAt: message.createdAt,
+      read: viewer === 'loja' ? Boolean(message.readByStoreAt) : Boolean(message.readByDriverAt),
+    })),
+    unread: unreadCount(liveMessages, storeId, String(orderId), viewer),
+  };
 }
 
 function ownsAssignment(auth: ReturnType<typeof verifyDriverRequest>, assignment: any) {
@@ -935,6 +1001,13 @@ async function handleSessionValidate(req: NextRequest, body: any, storeId: strin
 }
 
 export async function GET(
+  req: NextRequest,
+  { params }: { params: Promise<{ action: string }> }
+) {
+  return requestOrigin.run(corsHeadersFor(req)['Access-Control-Allow-Origin'] ?? null, () => handleGet(req, { params }));
+}
+
+async function handleGet(
   req: NextRequest,
   { params }: { params: Promise<{ action: string }> }
 ) {
@@ -1104,6 +1177,26 @@ export async function GET(
       // 2. Validação de Sessão do Aparelho
       case 'session-validate': {
         return handleSessionValidate(req, {}, storeId);
+      }
+
+      // 2.1. Chat do pedido (visão do entregador)
+      case 'order-chat': {
+        await loadLogisticsState();
+        const auth = verifyDriverRequest(req, liveDrivers);
+        if (!auth.valid) {
+          return jsonResponse({ success: false, error: auth.error }, { status: auth.status || 401 });
+        }
+        const orderId = String(req.nextUrl.searchParams.get('orderId') || '').trim();
+        if (!orderId) return jsonResponse({ success: false, error: 'Informe o pedido.' }, { status: 400 });
+        const driverStore = normalizeStoreId(auth.storeId || storeId);
+        if (!driverOwnsOrder(auth, driverStore, orderId)) {
+          return jsonResponse({ success: false, error: 'Este pedido não pertence à sua conta e loja.' }, { status: 403 });
+        }
+        if (req.nextUrl.searchParams.get('markRead') === '1' &&
+            markRead(liveMessages, driverStore, orderId, 'entregador')) {
+          await persistLogisticsState();
+        }
+        return jsonResponse(chatResponse(driverStore, orderId, 'entregador'));
       }
 
       // 3. Consulta de Ofertas Pendentes do Entregador Autenticado
@@ -1443,7 +1536,7 @@ export async function POST(
     const storeId = normalizeStoreId(storeHeader);
 
     // Todas as mutações POST passam pelo lock atômico + reload do estado atualizado
-    return await withAtomicLogisticsLock(() => mutationRequest.run(req, async () => {
+    return await withAtomicLogisticsLock(() => requestOrigin.run(corsHeadersFor(req)['Access-Control-Allow-Origin'] ?? null, () => mutationRequest.run(req, async () => {
       await authorizeAccountAction(req, action);
       const adminTenant = verifyAdminRequest(req);
       if (adminTenant.valid && body.storeId && !isSameStore(body.storeId,adminTenant.storeId)) throw new AccountSessionError('Acesso negado à loja solicitada.',403,'STORE_FORBIDDEN');
@@ -1626,6 +1719,80 @@ export async function POST(
             action: 'settings.update',
             settings: liveSettingsByStore[effectiveStoreId],
           });
+        }
+
+        // Chat: envio do entregador para a loja
+        case 'order-chat-send': {
+          const auth = verifyDriverRequest(req, liveDrivers, body);
+          if (!auth.valid) {
+            return jsonResponse({ success: false, error: auth.error }, { status: auth.status || 401 });
+          }
+          const orderId = String(body?.orderId || '').trim();
+          if (!orderId) return jsonResponse({ success: false, error: 'Informe o pedido.' }, { status: 400 });
+          const driverStore = normalizeStoreId(auth.storeId || storeId);
+          if (!driverOwnsOrder(auth, driverStore, orderId)) {
+            return jsonResponse({ success: false, error: 'Este pedido não pertence à sua conta e loja.' }, { status: 403 });
+          }
+          let message;
+          try {
+            message = buildMessage({
+              storeId: driverStore,
+              orderId,
+              assignmentId: chatAssignmentId(driverStore, orderId),
+              author: 'entregador',
+              authorName: auth.driverRecord?.driverName || auth.driverRecord?.name || 'Entregador',
+              text: normalizeMessageText(body?.text),
+            });
+          } catch (chatError: any) {
+            return jsonResponse({ success: false, error: chatError.message, code: chatError.code }, { status: chatError.status || 400 });
+          }
+          appendMessage(message);
+          await persistLogisticsState();
+          return jsonResponse({ ...chatResponse(driverStore, orderId, 'entregador'), sent: { id: message.id, createdAt: message.createdAt } });
+        }
+
+        // Chat: o lojista lê a conversa de um pedido
+        case 'admin-order-chat': {
+          const admin = verifyAdminRequest(req);
+          if (!admin.valid) return jsonResponse({ success: false, error: 'Acesso restrito ao lojista.' }, { status: 401 });
+          const orderId = String(body?.orderId || '').trim();
+          if (!orderId) return jsonResponse({ success: false, error: 'Informe o pedido.' }, { status: 400 });
+          const adminStore = normalizeStoreId(admin.storeId || storeId);
+          if (!orderHasLogistics(adminStore, orderId)) {
+            return jsonResponse({ success: false, error: 'Este pedido não tem entrega em andamento.' }, { status: 404 });
+          }
+          if (body?.markRead === true && markRead(liveMessages, adminStore, orderId, 'loja')) {
+            await persistLogisticsState();
+          }
+          return jsonResponse(chatResponse(adminStore, orderId, 'loja'));
+        }
+
+        // Chat: o lojista responde ao entregador
+        case 'admin-order-chat-send': {
+          const admin = verifyAdminRequest(req);
+          if (!admin.valid) return jsonResponse({ success: false, error: 'Acesso restrito ao lojista.' }, { status: 401 });
+          const orderId = String(body?.orderId || '').trim();
+          if (!orderId) return jsonResponse({ success: false, error: 'Informe o pedido.' }, { status: 400 });
+          const adminStore = normalizeStoreId(admin.storeId || storeId);
+          if (!orderHasLogistics(adminStore, orderId)) {
+            return jsonResponse({ success: false, error: 'Este pedido não tem entrega em andamento.' }, { status: 404 });
+          }
+          let message;
+          try {
+            message = buildMessage({
+              storeId: adminStore,
+              orderId,
+              assignmentId: chatAssignmentId(adminStore, orderId),
+              author: 'loja',
+              authorName: body?.authorName || 'Loja',
+              text: normalizeMessageText(body?.text),
+            });
+          } catch (chatError: any) {
+            return jsonResponse({ success: false, error: chatError.message, code: chatError.code }, { status: chatError.status || 400 });
+          }
+          appendMessage(message);
+          await persistLogisticsState();
+          return jsonResponse({ ...chatResponse(adminStore, orderId, 'loja'), sent: { id: message.id, createdAt: message.createdAt } });
         }
 
         case 'offers': {
@@ -3598,7 +3765,7 @@ export async function POST(
             { status: 404 }
           );
       }
-    }));
+    })));
   } catch (err: any) {
     if (err instanceof AccountSessionError || err instanceof StateStoreError) return jsonResponse({success:false,error:err.message,code:err.code},{status:err.status});
     return jsonResponse({ success: false, error: 'Não foi possível concluir a operação de logística. Tente novamente.' }, { status: 500 });

@@ -7,6 +7,8 @@ import { readLogisticsState, writeLogisticsState, StateStoreError } from '@/lib/
 import { projectStoreOrders, mergeStageHistory } from '@/lib/logistics/order-timeline';
 import { dispatchReadyOrder, type AutomaticDispatchResult } from '@/lib/logistics/automatic-dispatch';
 import { isPickupOrder } from '@/lib/order-fulfillment';
+import { corsHeadersFor, orderCreationRateLimit, RateLimitError } from '@/lib/http/request-guards';
+import { validateOrderInput, OrderValidationError, type ValidatedOrderInput } from '@/lib/orders/order-input';
 
 export const dynamic = 'force-dynamic';
 
@@ -284,22 +286,18 @@ async function cleanLogisticsForOrder(
   }
 }
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Cache-Control': 'no-store, max-age=0',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-store-id, x-admin-token',
-};
+const CORS_CACHE = { 'Cache-Control': 'no-store, max-age=0' };
 
-export async function OPTIONS() {
+export async function OPTIONS(req: NextRequest) {
   return new NextResponse(null, {
     status: 204,
-    headers: corsHeaders,
+    headers: { ...corsHeadersFor(req), ...CORS_CACHE },
   });
 }
 
 export async function GET(req: NextRequest) {
   try {
+    const corsHeaders = { ...corsHeadersFor(req), ...CORS_CACHE };
     const token = req.nextUrl.searchParams.get('token')?.trim();
     const adminCheck = verifyAdminRequest(req);
     const isAdmin = adminCheck.valid;
@@ -351,55 +349,73 @@ export async function GET(req: NextRequest) {
   } catch (err: any) {
     return NextResponse.json(
       { success: false, error: err.message, orders: [] },
-      { status: 500, headers: corsHeaders }
+      { status: 500, headers: { ...corsHeadersFor(req), ...CORS_CACHE } }
     );
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
-    const { customer, items, subtotal, deliveryFee, total, payment } = body;
-    if (body.fulfillmentType !== undefined && !['delivery','pickup'].includes(body.fulfillmentType)) {
-      return NextResponse.json({success:false,error:'Escolha entrega ou retirada na loja.'},{status:400,headers:corsHeaders});
+    const corsHeaders = { ...corsHeadersFor(req), ...CORS_CACHE };
+    let body: any;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json({ success: false, error: 'Pedido inválido.' }, { status: 400, headers: corsHeaders });
+    }
+    if (body.fulfillmentType !== undefined && !['delivery', 'pickup'].includes(body.fulfillmentType)) {
+      return NextResponse.json({ success: false, error: 'Escolha entrega ou retirada na loja.' }, { status: 400, headers: corsHeaders });
     }
     const pickup = isPickupOrder(body);
     const fulfillmentType = pickup ? 'pickup' : 'delivery';
-    const address = pickup ? {} : body.address || {};
-    const validAmount = (value: unknown) => (typeof value === 'number' || typeof value === 'string' && value.trim() !== '') && Number.isFinite(Number(value)) && Number(value) >= 0;
-    if (pickup && (![subtotal,total ?? subtotal,deliveryFee ?? 0].every(validAmount))) {
-      return NextResponse.json({success:false,error:'Confira os valores do pedido de retirada.'},{status:400,headers:corsHeaders});
-    }
-    const finalSubtotal = Number(subtotal) || 0;
-    const finalDeliveryFee = pickup ? 0 : Number(deliveryFee) || 0;
-    const finalTotal = pickup ? finalSubtotal : Number(total) || 0;
 
-    if (!customer?.name || !customer?.phone || (!pickup && !address?.street) || !Array.isArray(items) || items.length === 0) {
-      return NextResponse.json(
-        { success: false, error: 'Dados obrigatórios do pedido ausentes.' },
-        { status: 400, headers: corsHeaders }
-      );
-    }
-
-    const providedPin =
-      typeof body.deliveryPin === 'string' && /^\d{4}$/.test(body.deliveryPin)
-        ? body.deliveryPin
-        : null;
-    const providedNumber =
-      Number.isInteger(Number(body.orderNumber)) &&
-      Number(body.orderNumber) >= 1000 &&
-      Number(body.orderNumber) <= 999999
-        ? Number(body.orderNumber)
-        : null;
-    const trackingToken = `tk-${crypto.randomBytes(32).toString('hex')}`;
-    const pin = pickup ? null : providedPin || String(Math.floor(1000 + Math.random() * 9000));
-    const pinHash = pin ? crypto.createHash('sha256').update(pin).digest('hex') : null;
     const storeId = normalizeStoreId(
       body.storeId ||
       req.headers.get('x-store-id') ||
       process.env.NEXT_PUBLIC_STORE_ID ||
       process.env.NEXT_PUBLIC_DEFAULT_STORE_ID
     );
+
+    // Rate limit antes de qualquer escrita: protege o arquivo de pedidos (reescrito
+    // inteiro a cada mudança) e evita oferta duplicada chegando ao entregador.
+    try {
+      await orderCreationRateLimit(req, storeId, String(body.customer?.phone || ''));
+    } catch (limitError) {
+      if (limitError instanceof RateLimitError) {
+        return NextResponse.json(
+          { success: false, error: limitError.message, code: limitError.code },
+          { status: limitError.status, headers: corsHeaders }
+        );
+      }
+      throw limitError;
+    }
+
+    let validated: ValidatedOrderInput;
+    try {
+      validated = validateOrderInput(body, pickup);
+    } catch (validationError) {
+      if (validationError instanceof OrderValidationError) {
+        return NextResponse.json(
+          { success: false, error: validationError.message, code: validationError.code },
+          { status: validationError.status, headers: corsHeaders }
+        );
+      }
+      throw validationError;
+    }
+
+    const customer = { name: validated.customerName, phone: validated.customerPhone };
+    const items = validated.items;
+    const address = validated.address;
+    const payment = validated.payment;
+    const finalSubtotal = validated.subtotal;
+    const finalDeliveryFee = validated.deliveryFee;
+    const finalTotal = validated.total;
+
+    const providedPin = validated.deliveryPin;
+    const providedNumber = validated.orderNumber;
+    const trackingToken = `tk-${crypto.randomBytes(32).toString('hex')}`;
+    const pin = pickup ? null : providedPin || String(Math.floor(1000 + Math.random() * 9000));
+    const pinHash = pin ? crypto.createHash('sha256').update(pin).digest('hex') : null;
     const orderNumber = providedNumber || Math.floor(1000 + Math.random() * 9000);
 
     const itemsSummary = items
@@ -433,7 +449,7 @@ export async function POST(req: NextRequest) {
       customerName: customer.name,
       phone: customer.phone,
       address: pickup ? '' : `${address.street}, ${address.number} ${address.complement ? '- ' + address.complement : ''}`,
-      region: pickup ? '' : address.neighborhood || address.region || 'Centro',
+      region: pickup ? '' : address.neighborhood || 'Centro',
       city: pickup ? '' : address.city || 'Canoas',
       state: pickup ? '' : address.state || 'RS',
       cep: address.cep || '',
@@ -444,6 +460,7 @@ export async function POST(req: NextRequest) {
       paymentMethod: payment?.method || 'pix_manual',
       paymentStatus:
         payment?.method === 'pix_manual' ? 'aguardando_conferencia' : 'pendente',
+      paymentChangeFor: payment?.changeFor ?? null,
       deliveryPin: pin,
       trackingToken,
       driverName: null,
@@ -453,7 +470,7 @@ export async function POST(req: NextRequest) {
         minute: '2-digit',
       }),
       createdAtISO: new Date().toISOString(),
-      notes: typeof body.notes === 'string' ? body.notes.slice(0, 500) : '',
+      notes: validated.notes,
       subtotal: finalSubtotal,
       deliveryFee: finalDeliveryFee,
       changeFor: payment?.changeFor ?? null,
@@ -462,8 +479,8 @@ export async function POST(req: NextRequest) {
         number: address.number || '',
         complement: address.complement || '',
         reference: address.reference || '',
-        region: address.neighborhood || address.region || '',
-        neighborhood: address.neighborhood || address.region || '',
+        region: address.neighborhood || '',
+        neighborhood: address.neighborhood || '',
         city: address.city || 'Canoas',
         state: address.state || 'RS',
         cep: address.cep || '',
@@ -579,13 +596,14 @@ export async function POST(req: NextRequest) {
   } catch (err: any) {
     return NextResponse.json(
       { success: false, error: err.message },
-      { status: 400, headers: corsHeaders }
+      { status: 400, headers: { ...corsHeadersFor(req), ...CORS_CACHE } }
     );
   }
 }
 
 export async function PATCH(req: NextRequest) {
   try {
+    const corsHeaders = { ...corsHeadersFor(req), ...CORS_CACHE };
     const adminCheck = verifyAdminRequest(req);
     if (!adminCheck.valid) {
       return NextResponse.json(
@@ -683,13 +701,14 @@ export async function PATCH(req: NextRequest) {
   } catch (err: any) {
     return NextResponse.json(
       { success: false, error: err.message },
-      { status: 500, headers: corsHeaders }
+      { status: 500, headers: { ...corsHeadersFor(req), ...CORS_CACHE } }
     );
   }
 }
 
 export async function DELETE(req: NextRequest) {
   try {
+    const corsHeaders = { ...corsHeadersFor(req), ...CORS_CACHE };
     if (!verifyAdminRequest(req).valid) {
       return NextResponse.json(
         { success: false, error: 'Não autorizado. Faça login no painel do lojista.' },
@@ -702,7 +721,7 @@ export async function DELETE(req: NextRequest) {
     if (!orderId) {
       return NextResponse.json(
         { success: false, error: 'orderId é obrigatório' },
-        { status: 400, headers: corsHeaders }
+        { status: 400, headers: { ...corsHeadersFor(req), ...CORS_CACHE } }
       );
     }
 
@@ -722,7 +741,7 @@ export async function DELETE(req: NextRequest) {
   } catch (err: any) {
     return NextResponse.json(
       { success: false, error: err.message },
-      { status: 500, headers: corsHeaders }
+      { status: 500, headers: { ...corsHeadersFor(req), ...CORS_CACHE } }
     );
   }
 }

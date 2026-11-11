@@ -897,6 +897,14 @@ test('11. Avaliação Backend: falha real de persistência em error, concorrênc
       if (id === '@/lib/logistics/order-timeline') {
         return { timelineStoreKey: (s) => s || 'store_bella_pizza' };
       }
+      if (id === '@/lib/http/request-guards') {
+        return {
+          corsHeadersFor: () => ({}),
+          isOriginAllowed: () => true,
+          resolveAllowedOrigin: () => null,
+          genericRateLimit: async () => {},
+        };
+      }
       throw new Error(`Unexpected import: ${id}`);
     },
   };
