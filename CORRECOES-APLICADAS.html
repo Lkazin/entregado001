@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Correções aplicadas — Loja Modelo (entregado001)</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #0b0b0f; color: #e9e9ef; font: 16px/1.55 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; }
+  main { max-width: 900px; margin: 0 auto; padding: 40px 22px 72px; }
+  h1 { font-size: 1.9rem; line-height: 1.15; margin: 0 0 6px; }
+  .sub { color: #9a9aa8; margin: 0 0 30px; font-size: .95rem; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 32px; }
+  .badge { font-size: .8rem; padding: 5px 11px; border-radius: 999px; border: 1px solid #2b2b3a; background: #14141c; color: #cfcfe0; }
+  .badge.ok { border-color: #1f7a4d; background: #0e2018; color: #6ee7a8; }
+  h2 { font-size: 1.05rem; margin: 34px 0 12px; padding-bottom: 8px; border-bottom: 1px solid #23232f; }
+  .item { border: 1px solid #23232f; border-radius: 14px; padding: 16px 18px; margin-bottom: 12px; background: #101018; }
+  .item h3 { margin: 0 0 6px; font-size: 1rem; }
+  .item p { margin: 0 0 8px; color: #b9b9c8; font-size: .93rem; }
+  .item code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; color: #ffd479; background: #1b1b25; padding: 1px 6px; border-radius: 5px; }
+  ul { margin: 8px 0 0; padding-left: 20px; color: #b9b9c8; font-size: .93rem; }
+  li { margin-bottom: 4px; }
+  .pending { border-style: dashed; opacity: .85; }
+  .pending h3 { color: #f0c674; }
+  footer { margin-top: 38px; color: #7c7c8c; font-size: .85rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Loja Modelo — correções aplicadas</h1>
+  <p class="sub">Pasta <code>Desktop/entregado001&nbsp;&nbsp;loja modelo</code> · tudo integrado ao painel-moto (Supabase compartilhado). Nada foi enviado ao GitHub.</p>
+
+  <div class="badges">
+    <span class="badge ok">typecheck limpo</span>
+    <span class="badge ok">219/219 testes</span>
+    <span class="badge ok">build de produção OK</span>
+    <span class="badge ok">4 de 9 itens concluídos</span>
+  </div>
+
+  <h2>Concluído</h2>
+
+  <div class="item">
+    <h3>1. Rate limit + validação no <code>POST /api/orders</code></h3>
+    <p>Antes qualquer script criava pedidos em massa — e cada pedido vira oferta para o entregador.</p>
+    <ul>
+      <li>Limite por IP (20/10&nbsp;min), por telefone (8/10&nbsp;min) e por loja (120/10&nbsp;min), usando a RPC que já existia (<code>driver_auth_consume_limit</code>). Falha fechado: se o banco não responder, o pedido é recusado.</li>
+      <li>Validação nova: telefone brasileiro, quantidades inteiras, valores numéricos reais e conferência de que <strong>subtotal = soma dos itens</strong> e <strong>total = subtotal + taxa</strong>. Total manipulado não chega à porta do cliente.</li>
+      <li>Novos arquivos: <code>src/lib/orders/order-input.ts</code> e <code>src/lib/http/request-guards.ts</code>.</li>
+    </ul>
+  </div>
+
+  <div class="item">
+    <h3>2. CORS corrigido</h3>
+    <p>O <code>next.config.js</code> mandava <code>Access-Control-Allow-Origin: *</code> junto de <code>Allow-Credentials: true</code> — combinação inválida e que deixava qualquer site chamar a API.</p>
+    <ul>
+      <li>Agora há lista explícita de origens: site da loja, site do painel, <code>capacitor://localhost</code>, <code>https://localhost</code> e <code>localhost</code> de desenvolvimento.</li>
+      <li>Aplicada nas três rotas que usavam <code>*</code>: <code>/api/orders</code>, <code>/api/v1/logistics/[action]</code> e <code>/api/customer-tracking/rating</code>.</li>
+      <li>Para ampliar sem mexer no código: variável <code>ALLOWED_ORIGINS</code>.</li>
+    </ul>
+  </div>
+
+  <div class="item">
+    <h3>3. Sessão exigida no <code>/admin</code></h3>
+    <p>O painel da loja abria para qualquer visitante: HTML, dados em cache e tela inteira apareciam sem login.</p>
+    <ul>
+      <li><code>src/middleware.ts</code> valida o cookie <code>novaes_admin_token</code> antes de renderizar, com verificação HMAC no Edge (<code>src/lib/auth/admin-token-edge.ts</code>, mesmo formato do token do servidor Node).</li>
+      <li>Cookie expirado ou adulterado é apagado na hora; resposta marcada como <code>no-store</code>.</li>
+      <li>Token de entregador (<code>drv_v1</code>) não abre o painel da loja.</li>
+    </ul>
+  </div>
+
+  <div class="item">
+    <h3>4. CI no GitHub Actions</h3>
+    <p><code>.github/workflows/ci.yml</code>: em cada push/PR roda <code>npm ci</code>, typecheck, os 219 testes e o build. Só com placeholders — nenhum segredo no CI.</p>
+  </div>
+
+  <h2>Testes consertados no caminho</h2>
+  <div class="item">
+    <p>Quatro suítes estavam quebradas por motivos alheios às mudanças e agora passam: <code>customer-accounts</code> (import novo de <code>order-fulfillment</code>), <code>order-state-race</code> e <code>customer-order-hardening</code> (stubs dos módulos novos), e <code>customer-feedback-flow</code> (caminho antigo <code>painel motoboy</code> → <code>painel-moto</code>).</p>
+  </div>
+
+  <h2>Falta fazer (nesta ordem)</h2>
+  <div class="item pending">
+    <h3>5. Realtime: entregador sem polling</h3>
+    <p>Trocar o polling do app por <code>postgres_changes</code>/broadcast em <code>driver_logistics_state</code> e <code>delivery_offers</code> — oferta aparece no celular no mesmo segundo em que a loja marca "pronto".</p>
+  </div>
+  <div class="item pending">
+    <h3>6. Chat loja ↔ entregador</h3>
+    <p>Mensagens presas ao pedido, visíveis nos dois lados, com histórico na ocorrência.</p>
+  </div>
+  <div class="item pending">
+    <h3>7. Ocorrências na entrega</h3>
+    <p>Cliente ausente, endereço errado, recusa — hoje só existe desistência e entrega forçada.</p>
+  </div>
+  <div class="item pending">
+    <h3>8. Confirmação de pagamento na entrega</h3>
+    <p>Entregador confirma dinheiro/cartão na porta e o painel da loja reflete o valor recebido.</p>
+  </div>
+
+  <footer>
+    Nada foi enviado ao GitHub (nenhum <code>git push</code>). Para liberar: <code>git add</code> + <code>git commit</code> local — e só depois, com sua autorização, o push.
+  </footer>
+</main>
+</body>
+</html>
