@@ -95,7 +95,7 @@ let liveOrderProjectionsByStore: Record<string, Record<string, any>> = {};
 let liveStateVersion = 0;
 let lastLocalLogisticsPersistAt = 0;
 let lastMutationId = '';
-let databaseRevision = 0;
+let databaseRevision = -1;
 let persistedStateExtras: Record<string, unknown> = {};
 const mutationRequest = new AsyncLocalStorage<NextRequest>();
 // Origem CORS da requisição atual. Preenchida no GET e no POST (dentro do ALS)
@@ -380,6 +380,9 @@ async function loadLogisticsState(_forceCloud = false) {
 }
 
 async function persistLogisticsState(mutationId?: string): Promise<string> {
+  if (databaseRevision < 0) {
+    throw new StateStoreError('Persistência bloqueada: estado logístico ainda não carregado da nuvem.', 503);
+  }
   const mutId = mutationId || crypto.randomUUID();
   try {
     recomputeDriverCounters();
@@ -426,6 +429,7 @@ async function persistLogisticsState(mutationId?: string): Promise<string> {
     liveOrderProjectionsByStore = {};
     lastLocalLogisticsPersistAt = 0;
     lastMutationId = '';
+    databaseRevision = -1;
     await loadLogisticsState(true).catch(() => {});
     throw persistError;
   }
@@ -645,6 +649,7 @@ function sanitizeAssignmentForDriver(a: any, idx: number, fallbackStoreId?: stri
     acceptedAt: a.acceptedAt || undefined,
     pickedUpAt: a.pickedUpAt || a.pickupConfirmedAt || undefined,
     pickupConfirmedAt: a.pickupConfirmedAt || a.pickedUpAt || undefined,
+    routeStartedAt: a.routeStartedAt || undefined,
     waitingGateStartedAt: a.waitingGateStartedAt || null,
     waitingGateLimitMinutes: a.waitingGateLimitMinutes ?? null,
     gateWaitExtendedMinutes: a.gateWaitExtendedMinutes ?? 0,
@@ -828,7 +833,7 @@ function jsonResponse(data: any, init?: ResponseInit) {
 const DRIVER_ACTIONS = new Set([
   'account-bootstrap', 'account-claim', 'invite-activate', 'session-validate', 'offers', 'assignments',
   'route-current', 'history', 'ratings', 'driver-presence', 'shift-end', 'shift-close', 'offer-respond',
-  'pickup-confirm', 'route-reorder', 'assignment-withdraw', 'delivery-complete', 'delivery-confirm',
+  'pickup-confirm', 'route-start', 'route-reorder', 'assignment-withdraw', 'delivery-complete', 'delivery-confirm',
   'delivery-complete-with-pin', 'tracking-location-push', 'tracking-session-start', 'tracking-session-end', 'gate-wait-start',
   'order-chat', 'order-chat-send',
 ]);
@@ -896,10 +901,10 @@ function ownsAssignment(auth: ReturnType<typeof verifyDriverRequest>, assignment
 }
 
 function assertOwnedTargets(req: NextRequest, action: string, body: any) {
-  if (!['pickup-confirm','route-reorder','assignment-withdraw','delivery-complete','delivery-confirm','delivery-complete-with-pin','tracking-location-push','tracking-session-start','gate-wait-start'].includes(action)) return;
+  if (!['pickup-confirm','route-start','route-reorder','assignment-withdraw','delivery-complete','delivery-confirm','delivery-complete-with-pin','tracking-location-push','tracking-session-start','gate-wait-start'].includes(action)) return;
   const auth = verifyDriverRequest(req,liveDrivers,body);
   if (!auth.valid) throw new AccountSessionError(auth.error || 'Acesso negado.',auth.status || 401,'DRIVER_SESSION_INVALID');
-  const keys: any[] = action === 'pickup-confirm' ? [...(body.assignmentIds || body.orderIds || [body.assignmentId || body.orderId]).filter(Boolean), ...(Array.isArray(body.pickupScopeIds) ? body.pickupScopeIds : [])] :
+  const keys: any[] = (action === 'pickup-confirm' || action === 'route-start') ? [...(body.assignmentIds || body.orderIds || [body.assignmentId || body.orderId]).filter(Boolean), ...(Array.isArray(body.pickupScopeIds) ? body.pickupScopeIds : [])] :
     action === 'route-reorder' ? (body.stops || []).map((stop:any) => stop.assignmentId) : [body.assignmentId || body.orderId].filter(Boolean);
   if (keys.length === 0 && !action.startsWith('tracking-')) throw new AccountSessionError('Informe uma entrega válida.',400,'INVALID_ASSIGNMENT');
   for (const key of keys) {
@@ -1255,6 +1260,7 @@ async function handleGet(
 
       // 5. Consulta da Rota Atual do Entregador
       case 'route-current': {
+        await loadLogisticsState();
         const auth = verifyDriverRequest(req, liveDrivers);
         if (!auth.valid) {
           return jsonResponse({ success: false, error: auth.error }, { status: auth.status || 401 });
@@ -1268,7 +1274,9 @@ async function handleGet(
             (a) =>
               isSameStore(a.storeId, driverStore) &&
               (a.driverId === auth.driverId ||
-                a.driverId === auth.membershipId) &&
+                a.driverId === auth.membershipId ||
+                a.driverId === auth.driverRecord?.driverId ||
+                a.driverId === auth.driverRecord?.id) &&
               a.status !== 'delivered' &&
               a.status !== 'entregue' &&
               a.status !== 'canceled_by_store' &&
@@ -1304,6 +1312,7 @@ async function handleGet(
 
       // 6. Histórico de Entregas do Motoboy Autenticado (Isolado por Loja Ativa)
       case 'history': {
+        await loadLogisticsState();
         const auth = verifyDriverRequest(req, liveDrivers);
         if (!auth.valid) {
           return jsonResponse({ success: false, error: auth.error }, { status: auth.status || 401 });
@@ -1316,7 +1325,9 @@ async function handleGet(
           (a) =>
             isSameStore(a.storeId, driverStore) &&
             (a.driverId === auth.driverId ||
-              a.driverId === auth.membershipId) &&
+              a.driverId === auth.membershipId ||
+              a.driverId === auth.driverRecord?.driverId ||
+              a.driverId === auth.driverRecord?.id) &&
             (a.status === 'entregue' || a.status === 'delivered')
         );
 
@@ -3280,6 +3291,7 @@ export async function POST(
 
         // 11. Reordenação de Paradas da Rota (route.reorder)
         case 'route-reorder': {
+          await loadLogisticsState();
           const auth = verifyDriverRequest(req, liveDrivers, body);
           if (!auth.valid) {
             return jsonResponse(
@@ -3317,6 +3329,106 @@ export async function POST(
           }
 
           return jsonResponse({ success: true, action: 'route.reorder' });
+        }
+
+        // 11.A. Início Explícito da Rota pelo Motoboy (route.start) — libera mapa ao vivo para o cliente
+        case 'route-start': {
+          await loadLogisticsState();
+          const auth = verifyDriverRequest(req, liveDrivers, body);
+          if (!auth.valid) {
+            return jsonResponse(
+              { success: false, error: auth.error },
+              { status: auth.status || 401 }
+            );
+          }
+
+          const driverStore = normalizeStoreId(auth.storeId || auth.driverRecord?.storeId || storeId);
+          const requestedIds = Array.isArray(body?.assignmentIds)
+            ? body.assignmentIds.map((id: any) => String(id).trim()).filter(Boolean)
+            : [];
+          const requestedSet = new Set(requestedIds);
+          const nowISO = new Date().toISOString();
+
+          const eligibleStops = liveAssignments.filter(
+            (a) =>
+              isSameStore(a.storeId, driverStore) &&
+              ownsAssignment(auth, a) &&
+              (a.status === 'picked_up' || a.status === 'in_transit' || a.status === 'em_rota')
+          );
+
+          const matchedStops =
+            requestedSet.size > 0
+              ? eligibleStops.filter(
+                  (a) =>
+                    requestedSet.has(String(a.id || '').trim()) ||
+                    requestedSet.has(String(a.assignmentId || '').trim())
+                )
+              : eligibleStops;
+
+          if (matchedStops.length === 0) {
+            return jsonResponse(
+              {
+                success: false,
+                error: 'Nenhum pedido retirado disponível na sua rota para iniciar.',
+              },
+              { status: 400 }
+            );
+          }
+
+          const startedOrderIds: string[] = [];
+          const startedOrderNumbers: string[] = [];
+
+          matchedStops.forEach((a, idx) => {
+            const explicitOrderIndex =
+              requestedIds.length > 0
+                ? requestedIds.findIndex(
+                    (id: string) =>
+                      id === String(a.id || '').trim() || id === String(a.assignmentId || '').trim()
+                  )
+                : -1;
+            if (explicitOrderIndex >= 0) {
+              a.sequence = explicitOrderIndex + 1;
+            } else if (!Number.isFinite(a.sequence)) {
+              a.sequence = idx + 1;
+            }
+            a.status = 'in_transit';
+            a.routeStartedAt = a.routeStartedAt || nowISO;
+            recordStage(a, 'em_entrega', a.routeStartedAt, {
+              attemptId: a.id || a.assignmentId,
+              reason: 'route_started',
+            });
+            if (a.orderId) startedOrderIds.push(String(a.orderId));
+            if (a.orderNumber) startedOrderNumbers.push(String(a.orderNumber).replace('#', ''));
+          });
+
+          await persistLogisticsState();
+
+          const startedIdSet = new Set(startedOrderIds);
+          const startedNumSet = new Set(startedOrderNumbers);
+          await updateStoreOrdersStatus((allOrders) => {
+            let updated = false;
+            allOrders.forEach((o) => {
+              const oId = String(o.id || '');
+              const oNum = String(o.orderNumber || '').replace('#', '');
+              if (startedIdSet.has(oId) || startedNumSet.has(oNum)) {
+                o.dispatchStatus = 'em_entrega';
+                o.departedAt = o.departedAt || nowISO;
+                recordStage(o, 'em_entrega', nowISO, { reason: 'route_started' });
+                updated = true;
+              }
+            });
+            return updated;
+          });
+
+          return jsonResponse({
+            success: true,
+            action: 'route.start',
+            routeStartedAt: nowISO,
+            startedIds: matchedStops.map((a) => a.assignmentId || a.id),
+            assignments: matchedStops.map((a, idx) =>
+              sanitizeAssignmentForDriver(a, idx, driverStore)
+            ),
+          });
         }
 
         // 12. Desistência de Entrega pelo Motoboy (assignment.withdraw)

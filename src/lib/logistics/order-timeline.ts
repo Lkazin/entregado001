@@ -1,6 +1,7 @@
 export type OrderStage = 'recebido' | 'preparando' | 'despacho' | 'retirada' | 'em_entrega' | 'concluido';
 export const waitingPickupStatuses = ['accepted', 'assigned', 'waiting_pickup'];
 export const pickedUpStatuses = ['picked_up', 'in_transit', 'em_rota'];
+export const activeRouteTrackingStatuses = ['in_transit', 'em_rota'];
 export const activeAssignmentStatuses = [...waitingPickupStatuses, ...pickedUpStatuses];
 export const releasedAssignmentStatuses = ['withdrawn', 'returned_to_dispatch', 'canceled_by_driver', 'canceled_by_store'];
 const terminalOrderStatuses = ['cancelado', 'concluido', 'entregue', 'delivered'];
@@ -80,7 +81,13 @@ export function projectOrderFromLogistics(order: any, state: any, storeId: strin
       if (selected.deliveredAt) { result.deliveredAt ||= selected.deliveredAt; recordStage(result,'concluido',selected.deliveredAt,{attemptId:selected.id}); }
     } else if (pickedUpStatuses.includes(selected.status)) {
       result.status = 'em_entrega'; result.dispatchStatus = 'em_entrega';
-      if (selected.pickedUpAt) { result.pickedUpAt ||= selected.pickedUpAt; recordStage(result,'retirada',selected.pickedUpAt,{attemptId:selected.id}); recordStage(result,'em_entrega',selected.pickedUpAt,{attemptId:selected.id}); }
+      if (selected.pickedUpAt) {
+        result.pickedUpAt ||= selected.pickedUpAt;
+        recordStage(result,'retirada',selected.pickedUpAt,{attemptId:selected.id});
+        if (activeRouteTrackingStatuses.includes(selected.status) || selected.routeStartedAt) {
+          recordStage(result,'em_entrega',selected.routeStartedAt || selected.pickedUpAt,{attemptId:selected.id});
+        }
+      }
     } else {
       result.status = 'pronto'; result.dispatchStatus = 'aceito_aguardando_retirada';
       if (selected.acceptedAt) recordStage(result,'despacho',selected.acceptedAt,{attemptId:selected.id,reason:'accepted'});

@@ -33,7 +33,7 @@ export async function customerTrackingSnapshot(token: string) {
     driverLocation: null, destination: null, route: null, realtime: null });
   if (access.stage !== 'active' || !access.context) return empty(access.stage, access.stage === 'ended'
     ? 'Acompanhamento da entrega encerrado.' : access.stage === 'unavailable'
-    ? 'Acompanhe as atualizações do pedido nesta página.' : 'O mapa será liberado quando o entregador retirar seu pedido e iniciar a entrega.');
+    ? 'Acompanhe as atualizações do pedido nesta página.' : 'O mapa será liberado quando o entregador clicar em Iniciar Rota.');
   const { context, state } = access;
   const location = context.location;
   if (!location) return { ...empty('active', 'Aguardando uma posição recente do entregador.'), realtime: { topic: access.topic } };

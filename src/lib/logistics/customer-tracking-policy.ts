@@ -1,4 +1,4 @@
-import { timelineStoreKey, projectStoreOrders, pickedUpStatuses } from './order-timeline';
+import { timelineStoreKey, projectStoreOrders, pickedUpStatuses, activeRouteTrackingStatuses } from './order-timeline';
 import { isPickupOrder } from '../order-fulfillment';
 
 export const TRACKING_FEATURE = 'customer_live_tracking';
@@ -29,11 +29,16 @@ export function trackingContext(state: any, token: string, now = Date.now()) {
   const driver = assignment && (state.drivers || []).find((d: any) => timelineStoreKey(d.storeId) === storeId &&
     [d.id, d.driverId].filter(Boolean).includes(assignment.driverId));
   const ended = terminal.has(order.status) || Boolean(assignment && ['delivered', 'entregue', 'canceled_by_store', 'canceled_by_driver', 'withdrawn', 'returned_to_dispatch'].includes(assignment.status));
-  const active = !ended && !isPickupOrder(order) && Boolean(assignment?.id && driver && !blockedDrivers.has(driver.status) && pickedUpStatuses.includes(assignment.status));
+  const routeStarted = Boolean(
+    assignment?.id &&
+    (activeRouteTrackingStatuses.includes(assignment.status) ||
+      (pickedUpStatuses.includes(assignment.status) && Boolean(assignment.routeStartedAt)))
+  );
+  const active = !ended && !isPickupOrder(order) && Boolean(driver && !blockedDrivers.has(driver.status) && routeStarted);
   const candidate = active ? (state.tracking?.[assignment.driverId] || state.tracking?.[driver.id] || state.tracking?.[driver.driverId]) : null;
   const capturedAt = Date.parse(candidate?.capturedAt || candidate?.updatedAt || '');
   const receivedAt = Date.parse(candidate?.updatedAt || '');
-  const pickupAt = Date.parse(assignment?.pickupConfirmedAt || assignment?.pickedUpAt || order.pickedUpAt || '');
+  const pickupAt = Date.parse(assignment?.routeStartedAt || assignment?.pickupConfirmedAt || assignment?.pickedUpAt || order.pickedUpAt || '');
   const validPoint = candidate && candidate.storeId && timelineStoreKey(candidate.storeId) === storeId &&
     [driver?.id, driver?.driverId].filter(Boolean).includes(candidate.driverId) &&
     Number.isFinite(candidate.latitude) && Math.abs(candidate.latitude) <= 90 &&
