@@ -29,11 +29,28 @@ export async function POST(req: NextRequest, context: { params: Promise<{ action
     const initial = await authorized(req, body);
     const assignments = activeRouteAssignments(initial.state, initial.auth);
     const settings = Object.entries(initial.state.settingsByStore || {}).find(([store]) => normalizeRouteStore(store) === normalizeRouteStore(initial.auth.storeId || ''))?.[1] as any;
+    const storeOrders = Array.isArray(initial.state.orders) ? initial.state.orders : [];
+    const enrichedAssignments = assignments.map((a: any) => {
+      const order = storeOrders.find((o: any) =>
+        (a.orderId && String(o.id || o.orderId || '') === String(a.orderId)) ||
+        (a.orderNumber && String(o.orderNumber || '').replace(/^#/, '') === String(a.orderNumber).replace(/^#/, ''))
+      );
+      const detail = order?.addressDetail || {};
+      return {
+        ...a,
+        address: detail.street || a.address || order?.address,
+        addressNumber: detail.number || a.addressNumber || order?.addressNumber,
+        neighborhood: detail.neighborhood || a.neighborhood || order?.region,
+        city: a.city || detail.city || order?.city || settings?.storeCity,
+        state: a.state || detail.state || order?.state || settings?.storeState,
+        destinationCoordinates: a.destinationCoordinates || order?.destinationCoordinates,
+      };
+    });
     const gps = body.origin === undefined ? null : coordinates(body.origin);
     if (body.origin !== undefined && !gps) throw new RouteError('A localização enviada é inválida.', 422, 'INVALID_ORIGIN');
     const origin = gps || coordinates({ latitude: settings?.storeLatitude, longitude: settings?.storeLongitude });
     if (!origin) throw new RouteError('Informe sua localização ou configure as coordenadas reais da loja para organizar a rota.', 422, 'ROUTE_ORIGIN_REQUIRED');
-    const result = await optimizeRoute(assignments, body.mode, origin, deadline);
+    const result = await optimizeRoute(enrichedAssignments, body.mode, origin, deadline);
     const latest = await authorized(req, body);
     if (latest.account.id !== initial.account.id || fingerprint(activeRouteAssignments(latest.state, latest.auth)) !== fingerprint(assignments)) throw new RouteError('Suas entregas mudaram durante o cálculo. Atualize a rota.', 409, 'ROUTE_STALE');
     return json({ success: true, mode: body.mode, ...result, calculatedAt:new Date().toISOString(), vehicle:result.source === 'valhalla' ? 'motorcycle' : 'driving', hasLiveTraffic:false, origin: { ...origin, source: gps ? 'gps' : 'store' }, attribution: `© OpenStreetMap contributors; ${result.source === 'valhalla' ? 'Valhalla' : 'OSRM'}` });

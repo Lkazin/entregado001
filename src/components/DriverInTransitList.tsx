@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import dynamic from 'next/dynamic';
 import { Bike, Navigation, MapPin, Phone, RefreshCw, CheckCircle2, Clock, AlertTriangle, User } from 'lucide-react';
+import { calculateDeliveryWait } from '@/lib/logistics/delivery-wait';
 
 const TrackingMap = dynamic(() => import('@/components/TrackingMap'), {
   ssr: false,
@@ -35,6 +36,21 @@ interface DriverInTransit {
     region: string;
     destinationCoordinates?: {latitude:number;longitude:number} | null;
     status: string;
+    sequence?: number;
+    acceptedAt?: string | null;
+    pickedUpAt?: string | null;
+    createdAt?: string | null;
+    waitingGateStartedAt?: string | null;
+    waitingGateLimitMinutes?: number | null;
+    gateWaitExtendedMinutes?: number | null;
+    stageHistory?: Array<{ stage?: string; status?: string; at?: string }>;
+    routeEstimate?: {
+      distanceMeters?: number;
+      durationSeconds?: number;
+      cumulativeDurationSeconds?: number;
+      calculatedAt?: string;
+      mode?: string;
+    } | null;
   }>;
 }
 
@@ -289,43 +305,100 @@ export default function DriverInTransitList({ focusedDriverId, onOpenOrderDetail
 
                     {/* Pedidos em entrega */}
                     {drv.assignments && drv.assignments.length > 0 && (
-                      <div className="mt-2.5 pt-2 border-t border-zinc-800/80 space-y-1">
-                        {drv.assignments.map(asg => (
-                          <div key={asg.id} className="p-2 rounded-lg bg-zinc-950/70 border border-zinc-800/80 space-y-1.5 mb-1">
-                            <div className="flex items-center gap-1.5 text-[11px] text-zinc-300 truncate">
-                              <span className="font-bold text-amber-400 font-mono">#{asg.orderNumber}</span>
-                              <span className="text-zinc-600">•</span>
-                              <span className="truncate text-zinc-400">{asg.address}</span>
-                            </div>
-                            <div className="flex items-center justify-between text-[10px] pt-1 border-t border-zinc-800/60">
-                              <span className="text-zinc-500 font-bold">⏱️ Espera no Portão:</span>
-                              <div className="flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={e => {
-                                    e.stopPropagation();
-                                    handleExtendGateWait(asg.id, asg.orderNumber, 3);
-                                  }}
-                                  className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-orange-600 hover:text-white border border-zinc-700 text-zinc-300 font-bold transition"
-                                  title="Dar +3 minutos de espera no portão"
-                                >
-                                  +3 min
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={e => {
-                                    e.stopPropagation();
-                                    handleExtendGateWait(asg.id, asg.orderNumber, 5);
-                                  }}
-                                  className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-orange-600 hover:text-white border border-zinc-700 text-zinc-300 font-bold transition"
-                                  title="Dar +5 minutos de espera no portão"
-                                >
-                                  +5 min
-                                </button>
+                      <div className="mt-2.5 pt-2 border-t border-zinc-800/80 space-y-1.5">
+                        {drv.assignments.map((asg, idx) => {
+                          const wait = calculateDeliveryWait(asg, now);
+                          const badgeColors =
+                            wait.level === 'critical'
+                              ? 'bg-rose-950/90 border-rose-700/70 text-rose-300'
+                              : wait.level === 'warning'
+                              ? 'bg-amber-950/90 border-amber-700/70 text-amber-300'
+                              : 'bg-emerald-950/80 border-emerald-800/70 text-emerald-300';
+                          const barColors =
+                            wait.level === 'critical'
+                              ? 'bg-rose-500'
+                              : wait.level === 'warning'
+                              ? 'bg-amber-400'
+                              : 'bg-emerald-500';
+                          const estMin = typeof asg.routeEstimate?.durationSeconds === 'number' && Number.isFinite(asg.routeEstimate.durationSeconds)
+                            ? Math.ceil(asg.routeEstimate.durationSeconds / 60)
+                            : null;
+                          const estKm = typeof asg.routeEstimate?.distanceMeters === 'number' && Number.isFinite(asg.routeEstimate.distanceMeters)
+                            ? (asg.routeEstimate.distanceMeters / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })
+                            : null;
+                          const cumMin = typeof asg.routeEstimate?.cumulativeDurationSeconds === 'number' && Number.isFinite(asg.routeEstimate.cumulativeDurationSeconds)
+                            ? Math.ceil(asg.routeEstimate.cumulativeDurationSeconds / 60)
+                            : null;
+
+                          return (
+                            <div key={asg.id} className="p-2 rounded-lg bg-zinc-950/70 border border-zinc-800/80 space-y-1.5 mb-1">
+                              <div className="flex items-center justify-between gap-1.5 text-[11px] text-zinc-300">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className={`px-1.5 py-0.5 rounded font-black text-[10px] ${idx === 0 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-600/50' : 'bg-zinc-800 text-zinc-400'}`}>
+                                    {idx + 1}º
+                                  </span>
+                                  <span className="font-bold text-amber-400 font-mono">#{asg.orderNumber}</span>
+                                  <span className="text-zinc-600">•</span>
+                                  <span className="truncate text-zinc-400">{asg.address}</span>
+                                </div>
+                                <span className={`shrink-0 px-1.5 py-0.5 rounded border text-[10px] font-extrabold font-mono ${badgeColors}`}>
+                                  {wait.percent}%
+                                </span>
+                              </div>
+
+                              {/* Tempo parado / espera + barra + estimativa de trajeto */}
+                              <div className="space-y-1">
+                                <div className="flex items-center justify-between gap-2 text-[10px] text-zinc-400">
+                                  <span className="flex items-center gap-1 font-semibold">
+                                    <Clock className="w-3 h-3 text-zinc-400" />
+                                    <span>{wait.label}</span>
+                                    <span className="text-zinc-600">·</span>
+                                    <span className="text-zinc-500">meta {wait.targetMinutes}min</span>
+                                  </span>
+                                  {estMin !== null && (
+                                    <span className="text-sky-300 font-semibold shrink-0">
+                                      🛵 {estMin} min{estKm ? ` (${estKm} km)` : ''}{cumMin && idx > 0 ? ` · acum. ${cumMin}m` : ''}
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="w-full h-1.5 rounded-full bg-zinc-800 overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full transition-all duration-300 ${barColors}`}
+                                    style={{ width: `${wait.barPercent}%` }}
+                                  />
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-between text-[10px] pt-1 border-t border-zinc-800/60">
+                                <span className="text-zinc-500 font-bold">⏱️ Espera no Portão:</span>
+                                <div className="flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      handleExtendGateWait(asg.id, asg.orderNumber, 3);
+                                    }}
+                                    className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-orange-600 hover:text-white border border-zinc-700 text-zinc-300 font-bold transition"
+                                    title="Dar +3 minutos de espera no portão"
+                                  >
+                                    +3 min
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={e => {
+                                      e.stopPropagation();
+                                      handleExtendGateWait(asg.id, asg.orderNumber, 5);
+                                    }}
+                                    className="px-2 py-0.5 rounded bg-zinc-800 hover:bg-orange-600 hover:text-white border border-zinc-700 text-zinc-300 font-bold transition"
+                                    title="Dar +5 minutos de espera no portão"
+                                  >
+                                    +5 min
+                                  </button>
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
 

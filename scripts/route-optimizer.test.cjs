@@ -128,3 +128,19 @@ test('geocoding never uses a town centroid or ambiguous address as a delivery', 
     await assert.rejects(m.optimizeRoute([{id:'address',address:'Rua real',city:'Canoas'}],'shortest_distance',origin), e=>e.code==='ROUTE_ADDRESS_REVIEW_REQUIRED');
   }
 });
+
+test('delivery-wait calculates stopped time and percentage consistently for store panel', () => {
+  const waitCode = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../src/lib/logistics/delivery-wait.ts'), 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 } }).outputText;
+  const exports = {};
+  vm.runInNewContext(waitCode, { exports });
+  const now = Date.parse('2026-11-01T12:00:00Z');
+  const routeWait = exports.calculateDeliveryWait({ pickedUpAt: '2026-11-01T11:55:00Z' }, now);
+  assert.equal(routeWait.waitMinutes, 5);
+  assert.equal(routeWait.percent, 17);
+  assert.equal(routeWait.level, 'ok');
+  assert.match(routeWait.label, /5 min parada/);
+  const gateWait = exports.calculateDeliveryWait({ waitingGateStartedAt: '2026-11-01T11:56:00Z', waitingGateLimitMinutes: 5 }, now);
+  assert.equal(gateWait.isAtGate, true);
+  assert.equal(gateWait.percent, 80);
+  assert.equal(gateWait.level, 'warning');
+});

@@ -644,6 +644,11 @@ function sanitizeAssignmentForDriver(a: any, idx: number, fallbackStoreId?: stri
     sequence: a.sequence || idx + 1,
     acceptedAt: a.acceptedAt || undefined,
     pickedUpAt: a.pickedUpAt || a.pickupConfirmedAt || undefined,
+    pickupConfirmedAt: a.pickupConfirmedAt || a.pickedUpAt || undefined,
+    waitingGateStartedAt: a.waitingGateStartedAt || null,
+    waitingGateLimitMinutes: a.waitingGateLimitMinutes ?? null,
+    gateWaitExtendedMinutes: a.gateWaitExtendedMinutes ?? 0,
+    routeEstimate: a.routeEstimate || null,
     deliveredAt: a.deliveredAt || undefined,
     requiresPinValidation: true,
   };
@@ -1482,6 +1487,14 @@ async function handleGet(
                 region: a.region || a.neighborhood || '',
                 status: a.status,
                 sequence: a.sequence,
+                acceptedAt: a.acceptedAt || null,
+                pickedUpAt: a.pickedUpAt || a.pickupConfirmedAt || null,
+                createdAt: a.createdAt || null,
+                waitingGateStartedAt: a.waitingGateStartedAt || null,
+                waitingGateLimitMinutes: a.waitingGateLimitMinutes ?? null,
+                gateWaitExtendedMinutes: a.gateWaitExtendedMinutes ?? 0,
+                stageHistory: Array.isArray(a.stageHistory) ? a.stageHistory : [],
+                routeEstimate: a.routeEstimate || null,
                 destinationCoordinates: verifiedAssignmentCoordinates(a),
               })),
             });
@@ -3277,12 +3290,27 @@ export async function POST(
 
           const { stops } = body;
           if (Array.isArray(stops)) {
+            const finite = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
             stops.forEach((s: any) => {
               const asg = liveAssignments.find(
-                (a) => a.id === s.assignmentId || a.assignmentId === s.assignmentId
+                (a) => (a.id === s.assignmentId || a.assignmentId === s.assignmentId) && ownsAssignment(auth, a)
               );
-              if (asg && typeof s.sequence === 'number') {
+              if (asg && typeof s.sequence === 'number' && Number.isFinite(s.sequence)) {
                 asg.sequence = s.sequence;
+                const est = s.routeEstimate;
+                if (est && typeof est === 'object') {
+                  asg.routeEstimate = {
+                    distanceMeters: finite(est.distanceMeters),
+                    durationSeconds: finite(est.durationSeconds),
+                    cumulativeDurationSeconds: finite(est.cumulativeDurationSeconds),
+                    distanceFromOriginMeters: finite(est.distanceFromOriginMeters),
+                    durationFromOriginSeconds: finite(est.durationFromOriginSeconds),
+                    calculatedAt: typeof est.calculatedAt === 'string' ? est.calculatedAt : new Date().toISOString(),
+                    mode: est.mode === 'oldest_wait' ? 'oldest_wait' : 'shortest_distance',
+                  };
+                } else if (est === null) {
+                  asg.routeEstimate = null;
+                }
               }
             });
             await persistLogisticsState();
