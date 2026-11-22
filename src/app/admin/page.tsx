@@ -537,14 +537,23 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // POLLING AUTOMÁTICO A CADA 3 SEGUNDOS (Tempo Real Conectado ao App do Entregador)
+  // POLLING AUTOMÁTICO A CADA 3 SEGUNDOS (Pausa com aba oculta para economizar rede)
   useEffect(() => {
     if (!isAuthenticated) return;
     fetchData();
     const interval = setInterval(() => {
-      fetchData(true);
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        fetchData(true);
+      }
     }, 3000);
-    return () => clearInterval(interval);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') fetchData(true);
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [isAuthenticated]);
 
   // Aguarda confirmação real; a automação é executada pelo servidor, uma vez.
@@ -571,22 +580,27 @@ export default function AdminDashboardPage() {
 
   // Confirmar Pix Manual Conectado à API
   const handleConfirmPix = async (orderId: string) => {
-    applyLocalOrders(prev => {
-      const updated = prev.map(o => o.id === orderId ? { ...o, paymentStatus: 'confirmado_manual' as const } : o);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('novaesweb_orders', JSON.stringify(updated));
-      }
-      return updated;
-    });
-
     try {
-      await fetch('/api/orders', {
+      const res = await fetch('/api/orders', {
         method: 'PATCH',
         headers: getAdminHeaders(),
         body: JSON.stringify({ orderId, paymentStatus: 'confirmado_manual' })
       });
-    } catch (err) {}
-    setTimeout(() => fetchData(true), 600);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.error || 'Não foi possível confirmar o Pix.');
+      }
+      applyLocalOrders(prev => {
+        const updated = prev.map(o => o.id === orderId ? { ...o, paymentStatus: 'confirmado_manual' as const } : o);
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('novaesweb_orders', JSON.stringify(updated));
+        }
+        return updated;
+      });
+    } catch (err) {
+      setDispatchAlert(err instanceof Error ? err.message : 'Erro ao confirmar Pix.');
+    }
+    setTimeout(() => fetchData(true), 400);
   };
 
   // Cancelar com Justificativa Conectado à API e Sincronizado (abre modal elegante sem usar window.prompt)
@@ -603,27 +617,8 @@ export default function AdminDashboardPage() {
 
     setIsCancelingOrder(true);
 
-    applyLocalOrders(prev => {
-      const updated = prev.map(o => o.id === orderId ? { 
-        ...o, 
-        status: 'cancelado' as const,
-        dispatchStatus: 'disponivel' as const,
-        driverName: null,
-        assignedDriverName: null,
-        offerGroupId: null,
-        cancellationReason: cancelReason,
-        canceledAt: cancelTime
-      } : o);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('novaesweb_orders', JSON.stringify(updated));
-      }
-      return updated;
-    });
-
-    setSelectedOrderIds(prev => prev.filter(id => id !== orderId));
-
     try {
-      await fetch('/api/orders', {
+      const res = await fetch('/api/orders', {
         method: 'PATCH',
         headers: getAdminHeaders(),
         body: JSON.stringify({ 
@@ -634,46 +629,59 @@ export default function AdminDashboardPage() {
           canceledAt: cancelTime
         })
       });
-    } catch (err) {}
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.error || 'Não foi possível cancelar o pedido.');
+      }
 
-    // Cancela ofertas pendentes deste pedido no backend logístico
-    try {
-      await fetch('/api/v1/logistics/offer-cancel', {
-        method: 'POST',
-        headers: getAdminHeaders(),
-        body: JSON.stringify({ orderId })
+      applyLocalOrders(prev => {
+        const updated = prev.map(o => o.id === orderId ? { 
+          ...o, 
+          status: 'cancelado' as const,
+          dispatchStatus: 'disponivel' as const,
+          driverName: null,
+          assignedDriverName: null,
+          offerGroupId: null,
+          cancellationReason: cancelReason,
+          canceledAt: cancelTime
+        } : o);
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('novaesweb_orders', JSON.stringify(updated));
+        }
+        return updated;
       });
-    } catch (eLog) {
-      console.warn('Erro ao sincronizar cancelamento de oferta:', eLog);
+
+      setSelectedOrderIds(prev => prev.filter(id => id !== orderId));
+
+      // Cancela ofertas pendentes deste pedido no backend logístico
+      try {
+        await fetch('/api/v1/logistics/offer-cancel', {
+          method: 'POST',
+          headers: getAdminHeaders(),
+          body: JSON.stringify({ orderId })
+        });
+      } catch (eLog) {
+        console.warn('Erro ao sincronizar cancelamento de oferta:', eLog);
+      }
+
+      setOrderToCancel(null);
+      setDispatchAlert('Pedido cancelado com sucesso e transferido para a aba de Pedidos Cancelados.');
+    } catch (err) {
+      setDispatchAlert(err instanceof Error ? err.message : 'Erro ao cancelar pedido.');
+    } finally {
+      setIsCancelingOrder(false);
     }
 
-    setIsCancelingOrder(false);
-    setOrderToCancel(null);
-    setDispatchAlert('Pedido cancelado com sucesso e transferido para a aba de Pedidos Cancelados.');
     setTimeout(() => setDispatchAlert(null), 4000);
-    setTimeout(() => fetchData(true), 600);
+    setTimeout(() => fetchData(true), 400);
   };
 
   // Restaurar Pedido Cancelado de volta para "Recebido"
   const handleRestoreOrder = async (orderId: string) => {
     if (!confirm('Deseja restaurar este pedido de volta para a coluna "1. Recebido" do Kanban?')) return;
 
-    applyLocalOrders(prev => {
-      const updated = prev.map(o => o.id === orderId ? { 
-        ...o, 
-        status: 'recebido' as const, 
-        dispatchStatus: 'disponivel' as const,
-        cancellationReason: undefined,
-        canceledAt: undefined
-      } : o);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('novaesweb_orders', JSON.stringify(updated));
-      }
-      return updated;
-    });
-
     try {
-      await fetch('/api/orders', {
+      const res = await fetch('/api/orders', {
         method: 'PATCH',
         headers: getAdminHeaders(),
         body: JSON.stringify({ 
@@ -684,34 +692,62 @@ export default function AdminDashboardPage() {
           canceledAt: null
         })
       });
-    } catch (err) {}
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.error || 'Não foi possível restaurar o pedido.');
+      }
 
-    setDispatchAlert('Pedido restaurado com sucesso! Já está visível na coluna Recebido do Kanban.');
+      applyLocalOrders(prev => {
+        const updated = prev.map(o => o.id === orderId ? { 
+          ...o, 
+          status: 'recebido' as const, 
+          dispatchStatus: 'disponivel' as const,
+          cancellationReason: undefined,
+          canceledAt: undefined
+        } : o);
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('novaesweb_orders', JSON.stringify(updated));
+        }
+        return updated;
+      });
+
+      setDispatchAlert('Pedido restaurado com sucesso! Já está visível na coluna Recebido do Kanban.');
+    } catch (err) {
+      setDispatchAlert(err instanceof Error ? err.message : 'Erro ao restaurar pedido.');
+    }
+
     setTimeout(() => setDispatchAlert(null), 4000);
-    setTimeout(() => fetchData(true), 600);
+    setTimeout(() => fetchData(true), 400);
   };
 
   // Excluir Definitivamente Registro de Pedido Cancelado
   const handleDeleteOrderPermanently = async (orderId: string) => {
     if (!confirm('Tem certeza que deseja excluir definitivamente este registro do histórico de cancelados?')) return;
 
-    applyLocalOrders(prev => {
-      const updated = prev.filter(o => o.id !== orderId);
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('novaesweb_orders', JSON.stringify(updated));
-      }
-      return updated;
-    });
-
     try {
-      await fetch('/api/orders', {
+      const res = await fetch('/api/orders', {
         method: 'DELETE',
         headers: getAdminHeaders(),
         body: JSON.stringify({ orderId })
       });
-    } catch (err) {}
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.error || 'Não foi possível excluir o pedido.');
+      }
 
-    setDispatchAlert('Registro de pedido cancelado excluído com sucesso.');
+      applyLocalOrders(prev => {
+        const updated = prev.filter(o => o.id !== orderId);
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('novaesweb_orders', JSON.stringify(updated));
+        }
+        return updated;
+      });
+
+      setDispatchAlert('Registro de pedido cancelado excluído com sucesso.');
+    } catch (err) {
+      setDispatchAlert(err instanceof Error ? err.message : 'Erro ao excluir pedido.');
+    }
+
     setTimeout(() => setDispatchAlert(null), 3000);
   };
 
@@ -764,7 +800,8 @@ export default function AdminDashboardPage() {
     setIsSendingDispatch(true);
     setDispatchWarningBanner(null);
 
-    const feeNum = parseFloat(deliveryFeeOffered.replace(',', '.')) || 12.0;
+    const parsedFee = parseFloat(deliveryFeeOffered.replace(',', '.'));
+    const feeNum = Number.isFinite(parsedFee) && parsedFee >= 0 ? parsedFee : 12.0;
     const offerOrders = targetOrders.map((o) => ({
       id: o.id,
       orderId: o.id,
@@ -896,35 +933,39 @@ export default function AdminDashboardPage() {
   const handleCancelDispatch = async (orderId: string) => {
     if (!confirm('Deseja retirar este pedido do despacho e torná-lo disponível novamente?')) return;
 
-    applyLocalOrders((prev) => {
-      const updated = prev.map((o) =>
-        o.id === orderId
-          ? {
-              ...o,
-              dispatchStatus: 'disponivel' as const,
-              assignedDriverName: null,
-              driverName: null,
-              offerGroupId: null,
-            }
-          : o
-      );
-      if (typeof window !== 'undefined') {
-        localStorage.setItem('novaesweb_orders', JSON.stringify(updated));
-      }
-      return updated;
-    });
-
     try {
-      await fetch('/api/v1/logistics/offer-cancel', {
+      const res = await fetch('/api/v1/logistics/offer-cancel', {
         method: 'POST',
         headers: getAdminHeaders(),
         body: JSON.stringify({ orderId }),
       });
-    } catch (err) {
-      console.error('Erro ao cancelar oferta de despacho:', err);
-    }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.error || 'Não foi possível cancelar o despacho.');
+      }
 
-    setDispatchAlert('Despacho cancelado com sucesso. O pedido está pronto para nova seleção.');
+      applyLocalOrders((prev) => {
+        const updated = prev.map((o) =>
+          o.id === orderId
+            ? {
+                ...o,
+                dispatchStatus: 'disponivel' as const,
+                assignedDriverName: null,
+                driverName: null,
+                offerGroupId: null,
+              }
+            : o
+        );
+        if (typeof window !== 'undefined') {
+          localStorage.setItem('novaesweb_orders', JSON.stringify(updated));
+        }
+        return updated;
+      });
+
+      setDispatchAlert('Despacho cancelado com sucesso. O pedido está pronto para nova seleção.');
+    } catch (err) {
+      setDispatchAlert(err instanceof Error ? err.message : 'Erro ao cancelar despacho.');
+    }
     setTimeout(() => setDispatchAlert(null), 4000);
     fetchData(true);
   };
@@ -1053,7 +1094,8 @@ export default function AdminDashboardPage() {
 
   const getWhatsAppShareUrl = (code?: string) => {
     if (!code) return undefined;
-    const text = `Olá! Seu código de plantão na Bella Pizza é: ${code}. Entre na sua conta do NovaesWeb Entregador e use este código para conectar-se à loja. Este código não cria uma conta nova.`;
+    const storeLabel = storeSettings.storeName || 'nossa loja';
+    const text = `Olá! Seu código de plantão na ${storeLabel} é: ${code}. Entre na sua conta do NovaesWeb Entregador e use este código para conectar-se à loja. Este código não cria uma conta nova.`;
     return `https://wa.me/?text=${encodeURIComponent(text)}`;
   };
 
@@ -1076,23 +1118,41 @@ export default function AdminDashboardPage() {
 
   // Ativar ou Bloquear o recebimento de novas ofertas pelo entregador
   const handleToggleBlockDriver = async (driverId: string) => {
-    await fetch('/api/v1/logistics/driver-toggle-block', {
-      method: 'POST',
-      headers: getAdminHeaders(),
-      body: JSON.stringify({ driverId }),
-    });
-    fetchData(true);
+    try {
+      const res = await fetch('/api/v1/logistics/driver-toggle-block', {
+        method: 'POST',
+        headers: getAdminHeaders(),
+        body: JSON.stringify({ driverId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.error || 'Não foi possível alterar o bloqueio do entregador.');
+      }
+      fetchData(true);
+    } catch (err) {
+      setDispatchAlert(err instanceof Error ? err.message : 'Erro ao atualizar entregador.');
+      setTimeout(() => setDispatchAlert(null), 4000);
+    }
   };
 
   // Revogar convite pendente
   const handleRevokeInvite = async (driverId: string) => {
     if (!confirm('Deseja revogar este convite? O código não poderá mais ser utilizado.')) return;
-    await fetch('/api/v1/logistics/invite-revoke', {
-      method: 'POST',
-      headers: getAdminHeaders(),
-      body: JSON.stringify({ driverId }),
-    });
-    fetchData(true);
+    try {
+      const res = await fetch('/api/v1/logistics/invite-revoke', {
+        method: 'POST',
+        headers: getAdminHeaders(),
+        body: JSON.stringify({ driverId }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data?.success === false) {
+        throw new Error(data?.error || 'Não foi possível revogar o convite.');
+      }
+      fetchData(true);
+    } catch (err) {
+      setDispatchAlert(err instanceof Error ? err.message : 'Erro ao revogar convite.');
+      setTimeout(() => setDispatchAlert(null), 4000);
+    }
   };
 
   // Remover vínculo de um entregador com a loja (preservando conta pessoal e histórico, exigindo tratamento se houver entregas em andamento)
@@ -1849,11 +1909,11 @@ export default function AdminDashboardPage() {
                                         const origin = typeof window !== 'undefined' ? window.location.origin : '';
                                         const trackUrl = `${origin}/pedido/${order.trackingToken || order.id}`;
                                         const driverMsg = order.driverName ? ` com o entregador ${order.driverName}` : '';
-                                        const text = `🍕 *Bella Pizza:* Olá ${order.customerName || 'Cliente'}! Seu pedido #${order.orderNumber} está a caminho da sua casa${driverMsg}.\n\n📍 *Acompanhe em tempo real pelo mapa:*\n${trackUrl}\n\nObrigado pela preferência!`;
+                                        const text = `🛵 *${storeSettings.storeName || 'Nossa Loja'}:* Olá ${order.customerName || 'Cliente'}! Seu pedido #${order.orderNumber} está a caminho da sua casa${driverMsg}.\n\n📍 *Acompanhe em tempo real pelo mapa:*\n${trackUrl}\n\nObrigado pela preferência!`;
                                         const waUrl = phoneDigits
                                           ? `https://wa.me/55${phoneDigits}?text=${encodeURIComponent(text)}`
                                           : `https://wa.me/?text=${encodeURIComponent(text)}`;
-                                        window.open(waUrl, '_blank');
+                                        window.open(waUrl, '_blank', 'noopener,noreferrer');
                                       }}
                                       className="px-2 py-1 rounded-md bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-700/60 text-emerald-300 font-bold text-[10px] flex items-center gap-1 transition shadow-sm"
                                       title="Enviar link de rastreamento no WhatsApp do cliente"
@@ -3770,7 +3830,7 @@ export default function AdminDashboardPage() {
                         {!pickup && detail.trackingToken && (
                           <a
                             href={`https://wa.me/55${phoneDigits}?text=${encodeURIComponent(
-                              `🍕 *Bella Pizza:* Olá ${detail.customerName || 'Cliente'}! Acompanhe a entrega do seu pedido #${detail.orderNumber} em tempo real pelo mapa:\n${typeof window !== 'undefined' ? window.location.origin : ''}/pedido/${detail.trackingToken}`
+                              `🛵 *${storeSettings.storeName || 'Nossa Loja'}:* Olá ${detail.customerName || 'Cliente'}! Acompanhe a entrega do seu pedido #${detail.orderNumber} em tempo real pelo mapa:\n${typeof window !== 'undefined' ? window.location.origin : ''}/pedido/${detail.trackingToken}`
                             )}`}
                             target="_blank"
                             rel="noreferrer"

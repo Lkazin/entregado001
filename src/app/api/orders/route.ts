@@ -186,25 +186,25 @@ async function persistOrders(ordersList: any[], targetStoreId?: string | null): 
   const storeId = normalizeStoreId(targetStoreId);
   const cacheMap = gOrders.__novaesweb_orders_by_store__ || {};
   const timeMap = gOrders.__novaesweb_orders_by_store_updated_at__ || {};
+  gOrders.__novaesweb_orders_by_store__ = cacheMap;
+  gOrders.__novaesweb_orders_by_store_updated_at__ = timeMap;
 
   const nowMs = Date.now();
   cacheMap[storeId] = ordersList;
   timeMap[storeId] = nowMs;
 
-  // Sincroniza em todos os caches globais da memória
-  gOrders.__novaesweb_orders__ = ordersList;
-  gOrders.__novaesweb_orders_updated_at__ = nowMs;
   const gAll = globalThis as any;
-  gAll.__novaesweb_orders__ = ordersList;
-  gAll.__novaesweb_orders_updated_at__ = nowMs;
   if (!gAll.__novaesweb_orders_by_store__) gAll.__novaesweb_orders_by_store__ = {};
   if (!gAll.__novaesweb_orders_by_store_updated_at__) gAll.__novaesweb_orders_by_store_updated_at__ = {};
   gAll.__novaesweb_orders_by_store__[storeId] = ordersList;
   gAll.__novaesweb_orders_by_store_updated_at__[storeId] = nowMs;
 
+  // Apenas a loja padrão compartilha o cache legado de raiz
   if (storeId === DEFAULT_STORE_ID) {
     gOrders.__novaesweb_orders__ = ordersList;
-    gOrders.__novaesweb_orders_updated_at__ = Date.now();
+    gOrders.__novaesweb_orders_updated_at__ = nowMs;
+    gAll.__novaesweb_orders__ = ordersList;
+    gAll.__novaesweb_orders_updated_at__ = nowMs;
   }
 
   const filePath = getOrdersStoragePath(storeId);
@@ -214,7 +214,7 @@ async function persistOrders(ordersList: any[], targetStoreId?: string | null): 
       .from('novaesweb_store')
       .upload(filePath, payload, { upsert: true, contentType: 'application/json' });
 
-    // Se for Bella Pizza, também mantém sincronizado o arquivo raiz orders.json
+    // Se for a loja padrão, também mantém sincronizado o arquivo raiz orders.json
     if (storeId === DEFAULT_STORE_ID && filePath !== 'orders.json') {
       await supabaseAdmin.storage
         .from('novaesweb_store')
@@ -227,59 +227,70 @@ async function persistOrders(ordersList: any[], targetStoreId?: string | null): 
 
 async function cleanLogisticsForOrder(
   orderId: string,
-  mode: 'cancel_dispatch' | 'cancel_order' | 'delete_order'
+  mode: 'cancel_dispatch' | 'cancel_order' | 'delete_order',
+  targetStoreId?: string | null
 ): Promise<void> {
+  const effectiveStoreId = targetStoreId ? normalizeStoreId(targetStoreId) : null;
   try {
-    const {state,revision} = await readLogisticsState();
-    let changed = false;
-    const targetStr = String(orderId);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const {state,revision} = await readLogisticsState();
+      let changed = false;
+      const targetStr = String(orderId);
 
-    if (Array.isArray(state.offers)) {
-      const beforeLen = state.offers.length;
-      state.offers = state.offers.filter((off: any) => {
-        const directMatch = String(off.orderId) === targetStr || String(off.orderNumber).replace('#', '') === targetStr;
-        const nestedMatch =
-          Array.isArray(off.orders) &&
-          off.orders.some(
-            (item: any) =>
-              String(item.id || item.orderId) === targetStr ||
-              String(item.orderNumber).replace('#', '') === targetStr
-          );
-        const idsMatch =
-          Array.isArray(off.orderIds) && off.orderIds.some((id: any) => String(id) === targetStr);
-        return !(directMatch || nestedMatch || idsMatch);
-      });
-      if (state.offers.length !== beforeLen) {
-        changed = true;
-      }
-    }
-
-    if (Array.isArray(state.assignments)) {
-      if (mode === 'delete_order') {
-        const beforeLen = state.assignments.length;
-        state.assignments = state.assignments.filter(
-          (asg: any) =>
-            String(asg.orderId) !== targetStr &&
-            String(asg.orderNumber).replace('#', '') !== targetStr
-        );
-        if (state.assignments.length !== beforeLen) changed = true;
-      } else if (mode === 'cancel_order' || mode === 'cancel_dispatch') {
-        state.assignments.forEach((asg: any) => {
-          if (
-            (String(asg.orderId) === targetStr ||
-              String(asg.orderNumber).replace('#', '') === targetStr) &&
-            asg.status !== 'entregue' &&
-            asg.status !== 'delivered'
-          ) {
-            asg.status = 'canceled_by_store';
-            changed = true;
-          }
+      if (Array.isArray(state.offers)) {
+        const beforeLen = state.offers.length;
+        state.offers = state.offers.filter((off: any) => {
+          if (effectiveStoreId && off.storeId && !isSameStore(off.storeId, effectiveStoreId)) return true;
+          const directMatch = String(off.orderId) === targetStr || String(off.orderNumber).replace('#', '') === targetStr;
+          const nestedMatch =
+            Array.isArray(off.orders) &&
+            off.orders.some(
+              (item: any) =>
+                String(item.id || item.orderId) === targetStr ||
+                String(item.orderNumber).replace('#', '') === targetStr
+            );
+          const idsMatch =
+            Array.isArray(off.orderIds) && off.orderIds.some((id: any) => String(id) === targetStr);
+          return !(directMatch || nestedMatch || idsMatch);
         });
+        if (state.offers.length !== beforeLen) {
+          changed = true;
+        }
       }
-    }
 
-    if (changed) {
-      await writeLogisticsState(state,revision);
+      if (Array.isArray(state.assignments)) {
+        if (mode === 'delete_order') {
+          const beforeLen = state.assignments.length;
+          state.assignments = state.assignments.filter(
+            (asg: any) =>
+              (effectiveStoreId && asg.storeId && !isSameStore(asg.storeId, effectiveStoreId)) ||
+              (String(asg.orderId) !== targetStr &&
+                String(asg.orderNumber).replace('#', '') !== targetStr)
+          );
+          if (state.assignments.length !== beforeLen) changed = true;
+        } else if (mode === 'cancel_order' || mode === 'cancel_dispatch') {
+          state.assignments.forEach((asg: any) => {
+            if (effectiveStoreId && asg.storeId && !isSameStore(asg.storeId, effectiveStoreId)) return;
+            if (
+              (String(asg.orderId) === targetStr ||
+                String(asg.orderNumber).replace('#', '') === targetStr) &&
+              asg.status !== 'entregue' &&
+              asg.status !== 'delivered'
+            ) {
+              asg.status = 'canceled_by_store';
+              changed = true;
+            }
+          });
+        }
+      }
+
+      if (!changed) return;
+      try {
+        await writeLogisticsState(state,revision);
+        return;
+      } catch (err) {
+        if (!(err instanceof StateStoreError) || err.status !== 409 || attempt === 2) throw err;
+      }
     }
   } catch (e) {
     console.warn('Erro ao sincronizar logistics.json após atualização do pedido:', e);
@@ -633,18 +644,7 @@ export async function PATCH(req: NextRequest) {
       (o) => o.id === orderId || String(o.orderNumber).replace('#', '') === String(orderId).replace('#', '')
     );
 
-    // Se nao achou no arquivo da loja especifica, busca no arquivo raiz orders.json
-    if (orderIndex === -1 && patchStoreId !== DEFAULT_STORE_ID) {
-      const rootOrders = projectStoreOrders(await fetchCurrentOrders(DEFAULT_STORE_ID),patchState,patchStoreId);
-      const rootIdx = rootOrders.findIndex(
-        (o) => o.id === orderId || String(o.orderNumber).replace('#', '') === String(orderId).replace('#', '')
-      );
-      if (rootIdx !== -1) {
-        current = rootOrders.map(order=>({...order}));
-        orderIndex = rootIdx;
-      }
-    }
-
+    // Somente a loja solicitada deve ser consultada no Storage para evitar vazamento cruzado entre lojas
     if (orderIndex === -1) return NextResponse.json({success:false,error:'Pedido não encontrado nesta loja.'},{status:404,headers:corsHeaders});
     const previousStatus = current[orderIndex].status;
     const pickup = isPickupOrder(current[orderIndex]);
@@ -671,9 +671,9 @@ export async function PATCH(req: NextRequest) {
 
     // Sincroniza cancelamentos de pedido ou de despacho no logistics.json no servidor
     if (status === 'cancelado') {
-      await cleanLogisticsForOrder(orderId, 'cancel_order');
+      await cleanLogisticsForOrder(orderId, 'cancel_order', patchStoreId);
     } else if (dispatchStatus === 'disponivel') {
-      await cleanLogisticsForOrder(orderId, 'cancel_dispatch');
+      await cleanLogisticsForOrder(orderId, 'cancel_dispatch', patchStoreId);
     }
 
     let automaticDispatch: AutomaticDispatchResult | undefined;
@@ -732,7 +732,7 @@ export async function DELETE(req: NextRequest) {
     if (target) await persistOrderProjection(target,deleteStore,{deletedAt:new Date().toISOString()});
     const filtered = current.filter(o => o.id !== target?.id);
     await persistOrders(filtered,deleteStore);
-    if (target) await cleanLogisticsForOrder(target.id, 'delete_order');
+    if (target) await cleanLogisticsForOrder(target.id, 'delete_order', deleteStore);
 
     return NextResponse.json(
       { success: true, message: 'Pedido removido com sucesso' },

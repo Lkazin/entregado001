@@ -125,18 +125,29 @@ export default function CustomerDeliveryTracking({token,fulfillmentType}: {token
           .on('broadcast', {event: 'updated'}, () => {
             if (disposed || debounce) return;
             debounce = setTimeout(() => {debounce = undefined; if (!disposed) refreshTracking.current();}, 300);
-          }).subscribe();
+          }).subscribe((status) => {
+            if (!disposed && (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED')) {
+              if (channel) { void client.removeChannel(channel); channel = null; }
+            }
+          });
       } catch {
         // Polling continues if anonymous Auth or the private channel is unavailable.
       } finally { window.clearTimeout(timeout); renewing = false; }
     };
     void connect();
-    // Grants expire independently from the WebSocket; refresh before their expiry.
+    // Grants expire independently from the WebSocket; refresh before their expiry or on reconnect.
     const renew = window.setInterval(() => { void connect(); }, 10 * 60 * 1000);
+    const reconnect = () => {
+      if (!channel && document.visibilityState === 'visible') void connect();
+    };
+    window.addEventListener('online', reconnect);
+    document.addEventListener('visibilitychange', reconnect);
     return () => {
       disposed = true;
       controller?.abort();
       window.clearInterval(renew);
+      window.removeEventListener('online', reconnect);
+      document.removeEventListener('visibilitychange', reconnect);
       if (debounce) clearTimeout(debounce);
       if (channel) void client.removeChannel(channel);
     };

@@ -68,15 +68,21 @@ export default function DriverInTransitList({ focusedDriverId, onOpenOrderDetail
   const [now, setNow] = useState(Date.now);
   const [extendingNotice, setExtendingNotice] = useState<string>('');
 
+  const storeIdHeader = process.env.NEXT_PUBLIC_STORE_ID || 'store_bella_pizza';
+  const buildAdminHeaders = () => {
+    const adminToken = typeof window !== 'undefined' ? sessionStorage.getItem('novaesweb_admin_token') : null;
+    return {
+      'Content-Type': 'application/json',
+      'x-store-id': storeIdHeader,
+      ...(adminToken ? { 'x-admin-token': adminToken, Authorization: `Bearer ${adminToken}` } : {}),
+    };
+  };
+
   const handleExtendGateWait = async (asgId: string, orderNumber: any, addMinutes: number) => {
     try {
-      const adminToken = typeof window !== 'undefined' ? sessionStorage.getItem('novaesweb_admin_token') : null;
       const res = await fetch('/api/v1/logistics/gate-wait-extend', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(adminToken ? { 'x-admin-token': adminToken } : {}),
-        },
+        headers: buildAdminHeaders(),
         body: JSON.stringify({ assignmentId: asgId, orderNumber, addMinutes }),
       });
       const data = await res.json().catch(() => null);
@@ -113,9 +119,8 @@ export default function DriverInTransitList({ focusedDriverId, onOpenOrderDetail
     trackingRequest.current = controller;
     const timeout = setTimeout(() => controller.abort(), 12000);
     try {
-      const adminToken = typeof window !== 'undefined' ? sessionStorage.getItem('novaesweb_admin_token') : null;
       const res = await fetch('/api/v1/logistics/tracking-store-drivers', {
-        headers: adminToken ? { 'x-admin-token': adminToken } : undefined,
+        headers: buildAdminHeaders(),
         cache: 'no-store', signal: controller.signal,
       });
       if (controller.signal.aborted) return;
@@ -137,11 +142,18 @@ export default function DriverInTransitList({ focusedDriverId, onOpenOrderDetail
 
   useEffect(() => {
     fetchTracking();
-    const interval = setInterval(fetchTracking, 4000);
+    const interval = setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') fetchTracking();
+    }, 4000);
     const clock = setInterval(() => setNow(Date.now()), 5000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') fetchTracking();
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       clearInterval(interval);
       clearInterval(clock);
+      document.removeEventListener('visibilitychange', onVisible);
       trackingRequest.current?.abort();
       trackingRequest.current = null;
       routeRequest.current?.abort();
@@ -191,7 +203,7 @@ export default function DriverInTransitList({ focusedDriverId, onOpenOrderDetail
             <Bike className="w-5 h-5 text-orange-500" />
             <span>Motoboys em Percurso & Rastreamento ao Vivo</span>
             <span className="px-2.5 py-0.5 rounded-full bg-orange-950 border border-orange-700/60 text-orange-400 text-xs font-bold">
-              {drivers.length} {drivers.length === 1 ? 'em rota' : 'em rota'}
+              {drivers.length} {drivers.length === 1 ? 'motoboy em rota' : 'motoboys em rota'}
             </span>
           </h3>
           <p className="text-xs text-zinc-400">
@@ -225,7 +237,7 @@ export default function DriverInTransitList({ focusedDriverId, onOpenOrderDetail
             storeLocation={storeLocation ? {
               latitude: storeLocation.latitude,
               longitude: storeLocation.longitude,
-              label: storeLocation.name || 'Bella Pizza'
+              label: storeLocation.name || 'Loja ativa'
             } : null}
             driverLocation={selectedLocation ? {
               latitude: selectedLocation.latitude,
@@ -240,7 +252,7 @@ export default function DriverInTransitList({ focusedDriverId, onOpenOrderDetail
             <div className="flex items-center gap-2">
               <span className="w-2.5 h-2.5 rounded-full bg-orange-500 animate-pulse" />
               <span>
-                {selectedDriver ? `Focando em: ${selectedDriver.name} (${selectedDriver.vehiclePlate || 'Sem placa'})` : 'Pizzaria Bella Pizza'}
+                {selectedDriver ? `Focando em: ${selectedDriver.name} (${selectedDriver.vehiclePlate || 'Sem placa'})` : (storeLocation?.name || 'Rastreamento ao vivo')}
               </span>
             </div>
             {selectedDriver?.location?.updatedAt && (
@@ -337,7 +349,21 @@ export default function DriverInTransitList({ focusedDriverId, onOpenOrderDetail
                                   <span className={`px-1.5 py-0.5 rounded font-black text-[10px] ${idx === 0 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-600/50' : 'bg-zinc-800 text-zinc-400'}`}>
                                     {idx + 1}º
                                   </span>
-                                  <span className="font-bold text-amber-400 font-mono">#{asg.orderNumber}</span>
+                                  {onOpenOrderDetail ? (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        onOpenOrderDetail(String(asg.orderId || asg.orderNumber));
+                                      }}
+                                      className="font-bold text-amber-400 hover:text-amber-300 underline decoration-dotted font-mono"
+                                      title="Ver detalhes do pedido"
+                                    >
+                                      #{asg.orderNumber}
+                                    </button>
+                                  ) : (
+                                    <span className="font-bold text-amber-400 font-mono">#{asg.orderNumber}</span>
+                                  )}
                                   <span className="text-zinc-600">•</span>
                                   <span className="truncate text-zinc-400">{asg.address}</span>
                                 </div>

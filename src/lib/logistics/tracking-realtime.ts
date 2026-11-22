@@ -70,8 +70,24 @@ export async function publishTrackingInvalidation(state: any, revision: number):
 
     const topics = new Set<string>(assignments.map((a: any) => trackingTopic(a.storeId, a.orderId, a.id)));
 
-    // Aviso para o entregador: uma vez por loja tocada nesta gravação.
+    // Aviso para o entregador: inclui lojas com atribuições ativas/recentes,
+    // ofertas pendentes/recentes ou mensagens recentes no chat.
     const touchedStores = new Set<string>(assignments.map((a: any) => String(a.storeId)));
+    for (const offer of Array.isArray(state?.offers) ? state.offers : []) {
+      if (!offer?.storeId) continue;
+      const offerAt = Date.parse(offer.updatedAt || offer.createdAt || '');
+      const isRecent = Number.isFinite(offerAt) && offerAt <= now && now - offerAt <= 15 * 60_000;
+      if (offer.status === 'pendente' || isRecent) {
+        touchedStores.add(String(offer.storeId));
+      }
+    }
+    for (const message of Array.isArray(state?.messages) ? state.messages : []) {
+      if (!message?.storeId) continue;
+      const msgAt = Date.parse(message.createdAt || '');
+      if (Number.isFinite(msgAt) && msgAt <= now && now - msgAt <= 15 * 60_000) {
+        touchedStores.add(String(message.storeId));
+      }
+    }
     for (const storeId of touchedStores) {
       try {
         topics.add(logisticsTopic(storeId));

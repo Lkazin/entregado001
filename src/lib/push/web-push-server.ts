@@ -1,7 +1,13 @@
 import webpush from 'web-push';
 import { supabaseAdmin } from '@/lib/supabase/server';
-import { readLogisticsState, writeLogisticsState } from '@/lib/logistics/state-store';
+import { readLogisticsState, writeLogisticsState, StateStoreError } from '@/lib/logistics/state-store';
 import { sendFcmNotification } from './firebase-admin-server';
+
+const PUSH_STORE_ALIASES = new Set(['11111111-1111-1111-1111-111111111111', 'store_bella_pizza', 'bella-pizza']);
+function normalizePushStoreKey(value?: string | null): string {
+  const id = typeof value === 'string' ? value.trim() : '';
+  return !id || PUSH_STORE_ALIASES.has(id) ? 'store_bella_pizza' : id;
+}
 
 export interface PushSubscriptionKeys {
   p256dh: string;
@@ -119,34 +125,41 @@ export async function saveDriverSubscription(
     // Se a tabela ainda não foi criada via SQL, prossegue com o fallback persistente
   }
 
-  // 2. Fallback de alta disponibilidade: persiste no 'driver_logistics_state'
+  // 2. Fallback de alta disponibilidade: persiste no 'driver_logistics_state' com retry CAS em 409
   try {
-    const { state, revision } = await readLogisticsState();
-    const subs: PushSubscriptionData[] = Array.isArray(state.pushSubscriptions)
-      ? state.pushSubscriptions
-      : [];
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { state, revision } = await readLogisticsState();
+      const subs: PushSubscriptionData[] = Array.isArray(state.pushSubscriptions)
+        ? state.pushSubscriptions
+        : [];
 
-    const existingIdx = subs.findIndex((s) => s.endpoint === endpoint);
-    const subRecord: PushSubscriptionData = {
-      accountId,
-      endpoint,
-      keys: { p256dh, auth },
-      fcmToken,
-      sessionHash: fcmToken ? sessionHash : undefined,
-      userAgent,
-      deviceType,
-      updatedAt: now,
-    };
+      const existingIdx = subs.findIndex((s) => s.endpoint === endpoint);
+      const subRecord: PushSubscriptionData = {
+        accountId,
+        endpoint,
+        keys: { p256dh, auth },
+        fcmToken,
+        sessionHash: fcmToken ? sessionHash : undefined,
+        userAgent,
+        deviceType,
+        updatedAt: now,
+      };
 
-    if (existingIdx >= 0) {
-      subs[existingIdx] = subRecord;
-    } else {
-      subs.push(subRecord);
+      if (existingIdx >= 0) {
+        subs[existingIdx] = subRecord;
+      } else {
+        subs.push(subRecord);
+      }
+
+      state.pushSubscriptions = subs;
+      try {
+        await writeLogisticsState(state, revision);
+        return true;
+      } catch (err) {
+        if (!(err instanceof StateStoreError) || err.status !== 409 || attempt === 2) throw err;
+      }
     }
-
-    state.pushSubscriptions = subs;
-    await writeLogisticsState(state, revision);
-    return true;
+    return false;
   } catch (err) {
     console.error('[WebPush] Falha ao persistir inscrição no fallback:', err);
     return false;
@@ -168,12 +181,18 @@ export async function removeDriverSubscription(accountId: string, endpoint?: str
   } catch { }
 
   try {
-    const { state, revision } = await readLogisticsState();
-    if (Array.isArray(state.pushSubscriptions)) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const { state, revision } = await readLogisticsState();
+      if (!Array.isArray(state.pushSubscriptions)) return true;
       state.pushSubscriptions = state.pushSubscriptions.filter(
         (s: PushSubscriptionData) => s.accountId !== accountId || (endpoint && s.endpoint !== endpoint)
       );
-      await writeLogisticsState(state, revision);
+      try {
+        await writeLogisticsState(state, revision);
+        return true;
+      } catch (err) {
+        if (!(err instanceof StateStoreError) || err.status !== 409 || attempt === 2) throw err;
+      }
     }
     return true;
   } catch {
@@ -374,19 +393,24 @@ export async function notifyDriversOfNewOffer(params: {
   // 1. Localiza os motoristas destinatários
   let targetDrivers: any[] = [];
 
+  const normalizedStoreId = normalizePushStoreKey(storeId);
   if (distributionMode === 'fixed_driver' && targetDriverId) {
     const found = liveDrivers.find(
-      (d) => d.id === targetDriverId || d.driverId === targetDriverId
+      (d) =>
+        (!d.storeId || normalizePushStoreKey(d.storeId) === normalizedStoreId) &&
+        (d.id === targetDriverId || d.driverId === targetDriverId)
     );
     if (found) targetDrivers = [found];
   } else if (Array.isArray(eligibleDriverIds) && eligibleDriverIds.length > 0) {
     targetDrivers = liveDrivers.filter(
-      (d) => eligibleDriverIds.includes(d.id) || (d.driverId && eligibleDriverIds.includes(d.driverId))
+      (d) =>
+        (!d.storeId || normalizePushStoreKey(d.storeId) === normalizedStoreId) &&
+        (eligibleDriverIds.includes(d.id) || (d.driverId && eligibleDriverIds.includes(d.driverId)))
     );
   } else {
     // Modo broadcast padrão: todos os entregadores ativos desta loja
     targetDrivers = liveDrivers.filter(
-      (d) => d.storeId === storeId && d.status === 'ativo'
+      (d) => normalizePushStoreKey(d.storeId) === normalizedStoreId && d.status === 'ativo'
     );
   }
 
@@ -401,10 +425,13 @@ export async function notifyDriversOfNewOffer(params: {
   const membershipIds = targetDrivers.map((d) => d.id).filter(Boolean);
   if (membershipIds.length > 0) {
     try {
+      const storeAliases = normalizedStoreId === 'store_bella_pizza'
+        ? ['store_bella_pizza', 'bella-pizza', '11111111-1111-1111-1111-111111111111']
+        : [storeId, normalizedStoreId];
       const { data: mems } = await supabaseAdmin
         .from('driver_account_memberships')
         .select('account_id, membership_id')
-        .eq('store_id', storeId)
+        .in('store_id', [...new Set(storeAliases)])
         .in('membership_id', membershipIds);
 
       if (Array.isArray(mems)) {

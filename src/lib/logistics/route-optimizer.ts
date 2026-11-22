@@ -61,7 +61,7 @@ export async function resolveRouteDestination(a: any, deadline: number): Promise
     if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost','127.0.0.1','[::1]'].includes(url.hostname))) throw new RouteError('O serviço de endereços precisa usar HTTPS.');
     const results = await request(url.toString(), deadline, process.env.NOMINATIM_API_KEY ? {'x-api-key':process.env.NOMINATIM_API_KEY} : {});
     const point = Array.isArray(results) && results.length === 1 && Number(results[0].place_rank) >= 26 ? coordinates({ latitude: Number(results[0].lat), longitude: Number(results[0].lon) }) : null;
-    if (!point) throw new RouteError(`Pedido #${a.orderNumber || a.orderId || a.id || '?'}: rua não localizada em Canoas ou com nomes diferentes. Confira o nome da rua e a cidade.`,422,'ROUTE_ADDRESS_REVIEW_REQUIRED');
+    if (!point) throw new RouteError(`Pedido #${a.orderNumber || a.orderId || a.id || '?'}: rua não localizada em ${city || 'sua cidade'} ou com nomes diferentes. Confira o nome da rua e a cidade.`,422,'ROUTE_ADDRESS_REVIEW_REQUIRED');
     point.approximate = results[0].approximate === true || Number(results[0].place_rank) < 30;
     if (cache.size >= 2000) cache.delete(cache.keys().next().value!);
     cache.set(query, { point, expires: Date.now() + 86400000 });

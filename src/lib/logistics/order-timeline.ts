@@ -80,7 +80,7 @@ export function projectOrderFromLogistics(order: any, state: any, storeId: strin
       result.status = 'concluido'; result.dispatchStatus = 'entregue';
       if (selected.deliveredAt) { result.deliveredAt ||= selected.deliveredAt; recordStage(result,'concluido',selected.deliveredAt,{attemptId:selected.id}); }
     } else if (pickedUpStatuses.includes(selected.status)) {
-      result.status = 'em_entrega'; result.dispatchStatus = 'em_entrega';
+      result.status = 'em_entrega'; result.dispatchStatus = (activeRouteTrackingStatuses.includes(selected.status) || selected.routeStartedAt) ? 'em_entrega' : 'retirado_aguardando_saida';
       if (selected.pickedUpAt) {
         result.pickedUpAt ||= selected.pickedUpAt;
         recordStage(result,'retirada',selected.pickedUpAt,{attemptId:selected.id});

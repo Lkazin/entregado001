@@ -85,3 +85,65 @@ test('persistLogisticsState exige carga prévia da nuvem antes de gravar estado'
   assert.match(source, /if\s*\(\s*databaseRevision\s*<\s*0\s*\)\s*\{?\s*throw\s+new\s+StateStoreError/);
   assert.match(source, /case\s+'route-start'\s*:/);
 });
+
+
+test('shift-close bloqueia se houver entregas ativas e ratings usa dados reais em vez de mock 5.0', async () => {
+  const drv = driver('drv-shift', 'drv-shift');
+  const activeAsg = {
+    id: 'asg-active',
+    assignmentId: 'asg-active',
+    orderId: 'ord-active',
+    orderNumber: 2001,
+    storeId: STORE_A,
+    driverId: 'drv-shift',
+    status: 'in_transit',
+    deliveryFee: 10,
+  };
+  const f = fixture({
+    drivers: [drv],
+    memberships: [{ membership_id: drv.id, account_id: ACCOUNT_A, driver_id: drv.driverId, store_id: STORE_A }],
+    assignments: [activeAsg],
+  });
+
+  // Sem avaliações reais registradas, não inventa média 5.0 / 12 avaliações
+  const emptyRatings = await f.get('ratings', 'a', f.driverHeaders(drv));
+  assert.equal(emptyRatings.status, 200);
+  assert.equal(emptyRatings.body.totalRatings, 0);
+  assert.equal(emptyRatings.body.averageStars, 0);
+
+  // Não pode encerrar plantão com entrega ativa
+  const blocked = await f.post('shift-close', { driverId: drv.driverId }, 'a', f.driverHeaders(drv));
+  assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
+  assert.equal(blocked.body.code, 'SHIFT_CLOSE_ACTIVE_DELIVERY');
+});
+
+test('publishTrackingInvalidation avisa loja também para novas ofertas sem entregas ativas', async () => {
+  let payload;
+  const exports = {};
+  vm.runInNewContext(
+    ts.transpileModule(fs.readFileSync('src/lib/logistics/tracking-realtime.ts', 'utf8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true },
+    }).outputText,
+    {
+      exports,
+      require: (name) => (name === './order-timeline' ? { timelineStoreKey: (id) => id } : require(name)),
+      process: { env: { ADMIN_SESSION_SECRET: 'a'.repeat(32), SUPABASE_URL: 'https://example.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'k' } },
+      fetch: async (_url, opts) => {
+        payload = JSON.parse(opts.body);
+        return { ok: true };
+      },
+      AbortSignal,
+      Date,
+      Set,
+      JSON,
+      Number,
+    }
+  );
+  const ok = await exports.publishTrackingInvalidation(
+    { assignments: [], offers: [{ id: 'off-1', storeId: 'store-nova', status: 'pendente', createdAt: new Date().toISOString() }] },
+    7
+  );
+  assert.equal(ok, true);
+  assert.equal(payload.messages.length, 1);
+  assert.match(payload.messages[0].topic, /^logistics:/);
+});

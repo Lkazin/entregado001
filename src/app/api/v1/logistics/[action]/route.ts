@@ -379,20 +379,26 @@ async function loadLogisticsState(_forceCloud = false) {
   } catch (error) { throw error; }
 }
 
-async function persistLogisticsState(mutationId?: string): Promise<string> {
+async function persistLogisticsState(
+  mutationId?: string,
+  options?: { skipOrderProjectionRefresh?: boolean }
+): Promise<string> {
   if (databaseRevision < 0) {
     throw new StateStoreError('Persistência bloqueada: estado logístico ainda não carregado da nuvem.', 503);
   }
   const mutId = mutationId || crypto.randomUUID();
   try {
     recomputeDriverCounters();
-    // Orders are projected in the same authoritative CAS as logistics changes.
-    const stores = new Set([...liveOffers, ...liveAssignments].map(item => normalizeStoreId(item.storeId)));
-    for (const store of stores) {
-      const orders = await loadStoreOrders(store);
-      const map = liveOrderProjectionsByStore[store] || {};
-      for (const order of orders) map[String(order.id)] = order;
-      liveOrderProjectionsByStore[store] = map;
+    // Orders are projected in the same authoritative CAS as logistics changes,
+    // except high-frequency GPS telemetry pings that do not alter orders.
+    if (!options?.skipOrderProjectionRefresh) {
+      const stores = new Set([...liveOffers, ...liveAssignments].map(item => normalizeStoreId(item.storeId)));
+      for (const store of stores) {
+        const orders = await loadStoreOrders(store);
+        const map = liveOrderProjectionsByStore[store] || {};
+        for (const order of orders) map[String(order.id)] = order;
+        liveOrderProjectionsByStore[store] = map;
+      }
     }
     const nextVersion = Math.max(1, liveStateVersion) + 1;
     const payload = JSON.stringify({
@@ -454,12 +460,23 @@ async function loadStoreOrders(targetStoreId?: string | null): Promise<any[]> {
   const timeKey = `__orders_time_${norm}__`;
   const g = gShared as any;
 
-  // 1. Sempre prioriza a memória mais fresca gravada por /api/orders
+  // 1. Prioriza cache em memória da loja somente dentro do TTL (5s) para não mascarar Storage entre instâncias
   const gAll = globalThis as any;
-  if (gAll.__novaesweb_orders_by_store__ && Array.isArray(gAll.__novaesweb_orders_by_store__[norm]) && gAll.__novaesweb_orders_by_store__[norm].length > 0) {
+  const storeUpdatedAt = Number(gAll.__novaesweb_orders_by_store_updated_at__?.[norm] || 0);
+  if (
+    gAll.__novaesweb_orders_by_store__ &&
+    Array.isArray(gAll.__novaesweb_orders_by_store__[norm]) &&
+    storeUpdatedAt > 0 &&
+    Date.now() - storeUpdatedAt < 5000
+  ) {
     return projectedOrders(gAll.__novaesweb_orders_by_store__[norm], norm);
   }
-  if (norm === DEFAULT_STORE_ID && Array.isArray(gShared.__novaesweb_orders__) && gShared.__novaesweb_orders__.length > 0) {
+  if (
+    norm === DEFAULT_STORE_ID &&
+    Array.isArray(gShared.__novaesweb_orders__) &&
+    Number(gShared.__novaesweb_orders_updated_at__ || 0) > 0 &&
+    Date.now() - Number(gShared.__novaesweb_orders_updated_at__) < 5000
+  ) {
     return projectedOrders(gShared.__novaesweb_orders__, norm);
   }
 
@@ -477,16 +494,23 @@ async function loadStoreOrders(targetStoreId?: string | null): Promise<any[]> {
       if (Array.isArray(parsed)) {
         g[cacheKey] = parsed;
         g[timeKey] = Date.now();
+        if (!gAll.__novaesweb_orders_by_store__) gAll.__novaesweb_orders_by_store__ = {};
+        if (!gAll.__novaesweb_orders_by_store_updated_at__) gAll.__novaesweb_orders_by_store_updated_at__ = {};
+        gAll.__novaesweb_orders_by_store__[norm] = parsed;
+        gAll.__novaesweb_orders_by_store_updated_at__[norm] = g[timeKey];
         if (norm === DEFAULT_STORE_ID) {
           gShared.__novaesweb_orders__ = parsed;
-          gShared.__novaesweb_orders_updated_at__ = Date.now();
+          gShared.__novaesweb_orders_updated_at__ = g[timeKey];
         }
         return projectedOrders(parsed, norm);
       }
     }
   } catch {}
 
-  // Fallback para orders.json se loja padrão
+  // Fallback isolado por loja
+  if (gAll.__novaesweb_orders_by_store__ && Array.isArray(gAll.__novaesweb_orders_by_store__[norm])) {
+    return projectedOrders(gAll.__novaesweb_orders_by_store__[norm], norm);
+  }
   if (norm === DEFAULT_STORE_ID && Array.isArray(gShared.__novaesweb_orders__)) {
     return projectedOrders(gShared.__novaesweb_orders__, norm);
   }
@@ -500,17 +524,24 @@ async function updateStoreOrdersStatus(updater: (orders: any[]) => boolean, targ
     const changed = updater(orders);
     if (changed) {
       const nowMs = Date.now();
-      gShared.__novaesweb_orders__ = orders;
-      gShared.__novaesweb_orders_updated_at__ = nowMs;
+      const cacheKey = `__orders_${norm}__`;
+      const timeKey = `__orders_time_${norm}__`;
+      const g = gShared as any;
+      g[cacheKey] = orders;
+      g[timeKey] = nowMs;
 
-      // Sincroniza cache cruzado global para /api/orders ler no mesmo milissegundo
+      // Mantém cache isolado por loja; apenas DEFAULT_STORE_ID atualiza os campos legados de raiz
       const gO = globalThis as any;
       if (!gO.__novaesweb_orders_by_store__) gO.__novaesweb_orders_by_store__ = {};
       if (!gO.__novaesweb_orders_by_store_updated_at__) gO.__novaesweb_orders_by_store_updated_at__ = {};
       gO.__novaesweb_orders_by_store__[norm] = orders;
       gO.__novaesweb_orders_by_store_updated_at__[norm] = nowMs;
-      gO.__novaesweb_orders__ = orders;
-      gO.__novaesweb_orders_updated_at__ = nowMs;
+      if (norm === DEFAULT_STORE_ID) {
+        gShared.__novaesweb_orders__ = orders;
+        gShared.__novaesweb_orders_updated_at__ = nowMs;
+        gO.__novaesweb_orders__ = orders;
+        gO.__novaesweb_orders_updated_at__ = nowMs;
+      }
 
       const filePath = getStoreOrdersPath(norm);
       const payload = JSON.stringify(orders);
@@ -1024,7 +1055,7 @@ async function handleGet(
   try {
     const { action } = await params;
     await authorizeAccountAction(req, action);
-    await loadLogisticsState(action === 'account-bootstrap');
+    await loadLogisticsState(true);
     const storeHeader =
       req.headers.get('x-store-id') ||
       req.nextUrl.searchParams.get('storeId') ||
@@ -1355,27 +1386,83 @@ async function handleGet(
         });
       }
 
-      // 7. Avaliações do Motoboy Autenticado
+      // 7. Avaliações do Motoboy Autenticado (Dados reais da loja e entregas avaliadas)
       case 'ratings': {
         const auth = verifyDriverRequest(req, liveDrivers);
         if (!auth.valid) {
           return jsonResponse({ success: false, error: auth.error }, { status: auth.status || 401 });
         }
 
+        const driverStore = normalizeStoreId(auth.storeId || auth.driverRecord?.storeId || storeId);
+        const driverIds = new Set(
+          [auth.driverId, auth.membershipId, auth.driverRecord?.id, auth.driverRecord?.driverId]
+            .filter(Boolean)
+            .map(String)
+        );
+        const driverAssignmentOrderIds = new Set(
+          liveAssignments
+            .filter((a) => isSameStore(a.storeId, driverStore) && a.driverId && driverIds.has(String(a.driverId)))
+            .map((a) => String(a.orderId || ''))
+            .filter(Boolean)
+        );
+
+        const rawStoreRatings = (persistedStateExtras as Record<string, any>)?.ratingsByStore?.[driverStore];
+        const storeRatingRecords: any[] = Array.isArray(rawStoreRatings)
+          ? rawStoreRatings
+          : rawStoreRatings && typeof rawStoreRatings === 'object'
+          ? Object.values(rawStoreRatings)
+          : [];
+
+        const matchedStars: number[] = [];
+        const seenOrderIds = new Set<string>();
+        for (const rec of storeRatingRecords) {
+          if (!rec || typeof rec !== 'object') continue;
+          const ordId = String(rec.orderId || '');
+          const byDriver =
+            (rec.driverId && driverIds.has(String(rec.driverId))) ||
+            (ordId && driverAssignmentOrderIds.has(ordId));
+          const stars = Number(rec.driverStars ?? rec.stars ?? rec.orderStars);
+          if (byDriver && Number.isFinite(stars) && stars >= 1 && stars <= 5) {
+            if (ordId) seenOrderIds.add(ordId);
+            matchedStars.push(Math.round(stars));
+          }
+        }
+
+        const projectedMap = liveOrderProjectionsByStore?.[driverStore] || {};
+        for (const order of Object.values(projectedMap) as any[]) {
+          if (!order || typeof order !== 'object') continue;
+          const ordId = String(order.id || '');
+          if (ordId && seenOrderIds.has(ordId)) continue;
+          const byDriver =
+            (order.driverId && driverIds.has(String(order.driverId))) ||
+            (ordId && driverAssignmentOrderIds.has(ordId));
+          const stars = Number(order.rating?.driverStars ?? order.rating?.stars);
+          if (byDriver && Number.isFinite(stars) && stars >= 1 && stars <= 5) {
+            matchedStars.push(Math.round(stars));
+          }
+        }
+
+        const totalRatings = matchedStars.length;
+        const averageStars = totalRatings > 0
+          ? Number((matchedStars.reduce((sum, val) => sum + val, 0) / totalRatings).toFixed(1))
+          : 0;
+        const counts: Record<number, number> = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
+        for (const s of matchedStars) counts[s] = (counts[s] || 0) + 1;
+
         return jsonResponse({
           success: true,
           action: 'ratings.summary',
-          averageStars: 5.0,
-          totalRatings: 12,
+          averageStars,
+          totalRatings,
           period: 'Últimos 30 dias',
-          distribution: [
-            { stars: 5, count: 12 },
-            { stars: 4, count: 0 },
-            { stars: 3, count: 0 },
-            { stars: 2, count: 0 },
-            { stars: 1, count: 0 },
-          ],
-          breakdown: { '5_stars': 12, '4_stars': 0, '3_stars': 0 },
+          distribution: [5, 4, 3, 2, 1].map((stars) => ({ stars, count: counts[stars] || 0 })),
+          breakdown: {
+            '5_stars': counts[5] || 0,
+            '4_stars': counts[4] || 0,
+            '3_stars': counts[3] || 0,
+            '2_stars': counts[2] || 0,
+            '1_stars': counts[1] || 0,
+          },
         });
       }
 
@@ -1564,7 +1651,7 @@ export async function POST(
       await authorizeAccountAction(req, action);
       const adminTenant = verifyAdminRequest(req);
       if (adminTenant.valid && body.storeId && !isSameStore(body.storeId,adminTenant.storeId)) throw new AccountSessionError('Acesso negado à loja solicitada.',403,'STORE_FORBIDDEN');
-      await loadLogisticsState();
+      await loadLogisticsState(true);
       assertOwnedTargets(req, action, body);
 
       switch (action) {
@@ -1589,7 +1676,7 @@ export async function POST(
           return handleSessionValidate(req, body, storeId);
         }
 
-        // Limpeza Total de Pedidos, Ofertas e Demonstrações pelo Lojista
+        // Limpeza Total de Pedidos, Ofertas e Demonstrações pelo Lojista (Estritamente isolada por loja)
         case 'admin-clean-demo': {
           const adminCheck = verifyAdminRequest(req);
           if (!adminCheck.valid) {
@@ -1599,36 +1686,67 @@ export async function POST(
             );
           }
 
-          liveOffers = [];
-          liveAssignments = [];
-          liveTracking = {};
+          const effectiveStoreId = normalizeStoreId(adminCheck.storeId || storeId);
+          const storeDriverIds = new Set<string>();
           liveDrivers = liveDrivers
-            .filter((d) => d.status === 'ativo')
-            .map((d) => ({
-              ...d,
-              activeDeliveries: 0,
-              waitingPickupCount: 0,
-              inTransitCount: 0,
-              completedDeliveriesCount: 0,
-              status: 'ativo',
-              presence: 'disponivel',
-              shiftStatus: 'em_plantao',
-            }));
+            .filter((d) => !isSameStore(d.storeId, effectiveStoreId) || d.status === 'ativo')
+            .map((d) => {
+              if (!isSameStore(d.storeId, effectiveStoreId)) return d;
+              if (d.id) storeDriverIds.add(String(d.id));
+              if (d.driverId) storeDriverIds.add(String(d.driverId));
+              return {
+                ...d,
+                activeDeliveries: 0,
+                waitingPickupCount: 0,
+                inTransitCount: 0,
+                completedDeliveriesCount: 0,
+                status: 'ativo',
+                presence: 'disponivel',
+                shiftStatus: 'em_plantao',
+              };
+            });
 
-          await persistLogisticsState();
+          liveOffers = liveOffers.filter((o) => !isSameStore(o.storeId, effectiveStoreId));
+          liveAssignments = liveAssignments.filter((a) => !isSameStore(a.storeId, effectiveStoreId));
+          liveMessages = liveMessages.filter((m) => !isSameStore(m.storeId, effectiveStoreId));
+          for (const key of Object.keys(liveTracking)) {
+            const point = liveTracking[key];
+            if (storeDriverIds.has(key) || (point?.storeId && isSameStore(point.storeId, effectiveStoreId))) {
+              delete liveTracking[key];
+            }
+          }
+          if (liveOrderProjectionsByStore && typeof liveOrderProjectionsByStore === 'object') {
+            liveOrderProjectionsByStore[effectiveStoreId] = {};
+          }
+
+          await persistLogisticsState(undefined, { skipOrderProjectionRefresh: true });
 
           try {
-            await supabaseAdmin.storage.from('novaesweb_store').upload('orders.json', JSON.stringify([]), {
+            const filePath = getStoreOrdersPath(effectiveStoreId);
+            await supabaseAdmin.storage.from('novaesweb_store').upload(filePath, JSON.stringify([]), {
               upsert: true,
               contentType: 'application/json',
             });
-            const gSharedLocal = globalThis as unknown as { __novaesweb_orders__?: any[] };
-            gSharedLocal.__novaesweb_orders__ = [];
+            const gO = globalThis as any;
+            if (!gO.__novaesweb_orders_by_store__) gO.__novaesweb_orders_by_store__ = {};
+            if (!gO.__novaesweb_orders_by_store_updated_at__) gO.__novaesweb_orders_by_store_updated_at__ = {};
+            gO.__novaesweb_orders_by_store__[effectiveStoreId] = [];
+            gO.__novaesweb_orders_by_store_updated_at__[effectiveStoreId] = Date.now();
+            if (effectiveStoreId === DEFAULT_STORE_ID) {
+              if (filePath !== 'orders.json') {
+                await supabaseAdmin.storage.from('novaesweb_store').upload('orders.json', JSON.stringify([]), {
+                  upsert: true,
+                  contentType: 'application/json',
+                });
+              }
+              gShared.__novaesweb_orders__ = [];
+              gShared.__novaesweb_orders_updated_at__ = Date.now();
+            }
           } catch {}
 
           return jsonResponse({
             success: true,
-            message: 'Todas as demonstrações e pedidos foram excluídos com sucesso.',
+            message: 'Todas as demonstrações e pedidos desta loja foram excluídos com sucesso.',
           });
         }
 
@@ -2150,7 +2268,7 @@ export async function POST(
                 }
               });
               return changed;
-            });
+            }, effectiveStoreId);
           }
 
           // Cancela ofertas pendentes exclusivas deste entregador
@@ -2397,18 +2515,39 @@ export async function POST(
             );
           }
 
+          const driverStore = normalizeStoreId(auth.storeId || auth.driverRecord?.storeId || storeId);
           const drv =
             auth.driverRecord ||
             liveDrivers.find(
-              (d) => d.driverId === auth.driverId || d.id === auth.membershipId
+              (d) =>
+                isSameStore(d.storeId, driverStore) &&
+                (d.driverId === auth.driverId || d.id === auth.membershipId)
             );
+
+          const hasActiveDelivery = liveAssignments.some(
+            (a) =>
+              isSameStore(a.storeId, driverStore) &&
+              (a.driverId === auth.driverId || a.driverId === auth.membershipId || a.driverId === drv?.id || a.driverId === drv?.driverId) &&
+              activeAssignmentStatuses.includes(a.status)
+          );
+          if (hasActiveDelivery) {
+            return jsonResponse(
+              {
+                success: false,
+                code: 'SHIFT_CLOSE_ACTIVE_DELIVERY',
+                error: 'Conclua ou devolva as entregas em andamento antes de encerrar o plantão.',
+              },
+              { status: 409 }
+            );
+          }
 
           if (drv) {
             drv.presence = 'indisponivel';
             drv.shiftStatus = 'plantao_encerrado';
-            const dId = drv.driverId || drv.id;
-            if (dId && liveTracking[dId]) delete liveTracking[dId];
-            await persistLogisticsState();
+            for (const key of [drv.driverId, drv.id, auth.driverId, auth.membershipId].filter(Boolean)) {
+              if (liveTracking[key]) delete liveTracking[key];
+            }
+            await persistLogisticsState(undefined, { skipOrderProjectionRefresh: true });
           }
 
           return jsonResponse({
@@ -2774,7 +2913,7 @@ export async function POST(
               }
             });
             return updated;
-          });
+          }, effectiveStoreId);
 
           return jsonResponse({
             success: true,
@@ -2852,7 +2991,7 @@ export async function POST(
               }
             });
             return updated;
-          });
+          }, effectiveStoreId);
 
           return jsonResponse({ success: true, action: 'offer.cancel', orderId });
         }
@@ -3101,7 +3240,7 @@ export async function POST(
                 }
               });
               return updated;
-            });
+            }, driverStore);
 
             return jsonResponse({
               success: true,
@@ -3171,7 +3310,7 @@ export async function POST(
                   }
                 });
                 return updated;
-              });
+              }, driverStore);
             } else {
               // Mantém a oferta 'pendente' para os outros entregadores habilitados!
               await persistLogisticsState();
@@ -3266,7 +3405,7 @@ export async function POST(
                 pickedNumSet.has(oNum)
               ) {
                 o.status = 'em_entrega';
-                o.dispatchStatus = 'em_entrega';
+                o.dispatchStatus = 'retirado_aguardando_saida';
                 o.pickedUpAt = nowISO;
                 o.driverId = drvId;
                 o.driverName = drvName;
@@ -3275,7 +3414,7 @@ export async function POST(
               }
             });
             return updated;
-          });
+          }, driverStore);
 
           return jsonResponse({
             success: true,
@@ -3418,7 +3557,7 @@ export async function POST(
               }
             });
             return updated;
-          });
+          }, driverStore);
 
           return jsonResponse({
             success: true,
@@ -3486,6 +3625,7 @@ export async function POST(
             (a) => a.id === assignmentId || a.assignmentId === assignmentId
           );
           if (asg) {
+            const asgStore = normalizeStoreId(asg.storeId || auth.storeId || storeId);
             asg.status = 'canceled_by_driver';
             asg.withdrawalReason = reason || 'Desistência solicitada pelo entregador';
             await persistLogisticsState();
@@ -3509,7 +3649,7 @@ export async function POST(
                 }
               });
               return updated;
-            });
+            }, asgStore);
           }
 
           return jsonResponse({
@@ -3560,12 +3700,13 @@ export async function POST(
             });
           }
 
+          const driverStore = normalizeStoreId(asg?.storeId || auth.storeId || auth.driverRecord?.storeId || storeId);
           const ordIdTarget = asg?.orderId ? String(asg.orderId) : orderId ? String(orderId) : null;
           const ordNumTarget = asg?.orderNumber
             ? String(asg.orderNumber).replace(/\D/g, '')
             : null;
 
-          const allOrders = await loadStoreOrders();
+          const allOrders = await loadStoreOrders(driverStore);
           const matchingOrder = allOrders.find((ord: any) => {
             const idMatch = ordIdTarget && String(ord.id) === ordIdTarget;
             const numMatch =
@@ -3708,7 +3849,7 @@ export async function POST(
                 }
               });
               return updated;
-            });
+            }, driverStore);
           }
 
           return jsonResponse({
@@ -3843,7 +3984,7 @@ export async function POST(
             liveTracking[drv.driverId] = locationData;
           }
 
-          await persistLogisticsState();
+          await persistLogisticsState(undefined, { skipOrderProjectionRefresh: true });
 
           return jsonResponse({
             success: true,
@@ -3883,15 +4024,16 @@ export async function POST(
         case 'tracking-session-end': {
           const auth = verifyDriverRequest(req, liveDrivers, body);
           if (!auth.valid) return jsonResponse({success:false,error:auth.error},{status:auth.status || 401});
+          const driverStore = normalizeStoreId(auth.storeId || storeId);
           const validDriverId =
             auth.driverId || body.driverId || req.headers.get('x-driver-id');
-          if (validDriverId && liveTracking[validDriverId]) {
-            delete liveTracking[validDriverId];
+          for (const key of [validDriverId, auth.membershipId, auth.driverRecord?.id, auth.driverRecord?.driverId].filter(Boolean)) {
+            const point = liveTracking[key];
+            if (point && (!point.storeId || isSameStore(point.storeId, driverStore))) {
+              delete liveTracking[key];
+            }
           }
-          if (auth.membershipId && liveTracking[auth.membershipId]) {
-            delete liveTracking[auth.membershipId];
-          }
-          await persistLogisticsState();
+          await persistLogisticsState(undefined, { skipOrderProjectionRefresh: true });
           return jsonResponse({
             success: true,
             action: 'tracking.session.end',
