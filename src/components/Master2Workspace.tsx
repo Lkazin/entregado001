@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
+import { Layers, Lock, ShieldCheck, KeyRound, AlertCircle, ArrowLeft, CheckCircle2 } from 'lucide-react';
 import Master2Connection, { type ReceivedStore } from '@/components/Master2Connection';
 import Master2Prompts from '@/components/Master2Prompts';
 
@@ -46,6 +48,10 @@ export default function Master2Workspace() {
   const [pinMessage, setPinMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [recoveryMode, setRecoveryMode] = useState(false);
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [recoveryNewPin, setRecoveryNewPin] = useState('');
+  const [recoverySuccess, setRecoverySuccess] = useState<{ message: string; code?: string } | null>(null);
   const [section, setSection] = useState<Section>('overview');
   const [stores, setStores] = useState<StoreDraft[]>([]);
   const [draft, setDraft] = useState<StoreDraft>(emptyStore);
@@ -107,6 +113,40 @@ export default function Master2Workspace() {
     finally { setBusy(false); }
   }
 
+  async function handleRecoverMaster2(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setRecoverySuccess(null);
+    try {
+      const response = await fetch('/api/master2/session', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ recoveryCode: recoveryCode.trim(), newPin: recoveryNewPin.trim() }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (response.ok && (data.success || data.authenticated)) {
+        setRecoverySuccess({
+          message: data.message || 'PIN do Master 2 redefinido com sucesso!',
+          code: data.recoveryCode,
+        });
+        setTimeout(() => {
+          if (alive.current) {
+            setRecoveryMode(false);
+            setAuth('ready');
+          }
+        }, 1400);
+        return;
+      }
+      setError(data.error || 'Código de recuperação ou chave inválida.');
+    } catch {
+      setError('Falha de conexão ao tentar recuperar acesso.');
+    } finally {
+      if (alive.current) setBusy(false);
+    }
+  }
+
   async function logout() {
     sessionRequest.current?.abort(); setAuth('login'); setPassword(''); setError(''); setSection('overview');
     const controller = new AbortController(); const timeout = setTimeout(() => controller.abort(), 10000);
@@ -162,7 +202,238 @@ export default function Master2Workspace() {
   }
 
   if (auth === 'checking') return <main className="grid min-h-screen place-items-center bg-zinc-950 p-6 text-white"><p role="status">Conferindo acesso à Central NovaesWeb…</p></main>;
-  if (auth === 'login') return <main className="grid min-h-screen place-items-center bg-zinc-950 px-4 py-10 text-white"><section className="w-full max-w-md rounded-3xl border border-fuchsia-900/60 bg-zinc-900 p-6 shadow-2xl"><p className="text-xs font-bold uppercase tracking-widest text-fuchsia-300">NovaesWeb · acesso exclusivo</p><h1 className="mt-3 text-3xl font-black">Master 2</h1><p className="mt-2 text-zinc-300">Central de Integração do Kit Entregador</p><p className="mt-4 text-sm text-zinc-400">Área técnica separada do painel do lojista. Use o PIN do Master 2. A sessão desta Central permanece separada.</p><form onSubmit={login} className="mt-6 space-y-4"><label className="block text-sm font-semibold">PIN do Master 2<input className={input} type="password" required autoComplete="current-password" value={password} onChange={event => setPassword(event.target.value)} inputMode="numeric" pattern="[0-9]{1,6}" maxLength={6} /></label>{error && <p role="alert" className="text-sm text-amber-300">{error}</p>}<button className={`${button} w-full`} disabled={busy}>{busy ? 'Validando acesso…' : 'Entrar na Central'}</button></form><a href="/admin" className="mt-5 inline-block text-sm text-zinc-400 underline">Voltar ao painel modelo</a></section></main>;
+  if (auth === 'login') return (
+    <div className="min-h-screen bg-zinc-950 flex flex-col justify-between relative overflow-hidden text-zinc-100 font-sans selection:bg-fuchsia-500/30">
+      {/* Background Image with Tech & Dark Depth */}
+      <div className="absolute inset-0 z-0">
+        <Image
+          src="https://images.unsplash.com/photo-1555066931-4365d14bab8c?w=1920&auto=format&fit=crop&q=80"
+          alt="Master 2 Tech Integration Background"
+          fill
+          priority
+          className="object-cover object-center scale-105 blur-[2px] opacity-20"
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/85 to-zinc-950/95" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_0%,rgba(9,9,11,0.9)_100%)]" />
+      </div>
+
+      {/* Atmospheric Glows */}
+      <div className="absolute top-1/3 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-fuchsia-600/15 rounded-full blur-[140px] pointer-events-none z-0" />
+
+      {/* Top Brand Header */}
+      <header className="relative z-10 w-full max-w-7xl mx-auto px-6 py-6 flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-fuchsia-600 to-pink-600 flex items-center justify-center shadow-lg shadow-fuchsia-600/30 text-white font-black">
+            <Layers className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="font-extrabold text-base tracking-tight text-white">NovaesWeb</span>
+              <span className="text-[10px] px-2 py-0.5 rounded-full bg-fuchsia-500/15 border border-fuchsia-500/30 text-fuchsia-300 font-bold tracking-wide uppercase">
+                Master 2
+              </span>
+            </div>
+            <p className="text-[11px] text-zinc-400">Central de Integração & Homologação Técnica</p>
+          </div>
+        </div>
+
+        <div className="hidden sm:flex items-center gap-4 text-xs font-medium text-zinc-400">
+          <span className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-fuchsia-500 animate-pulse" />
+            Ambiente de Laboratório
+          </span>
+          <span className="text-zinc-700">|</span>
+          <a href="/admin" className="text-zinc-300 hover:text-amber-300 transition">Ir para Painel do Lojista</a>
+        </div>
+      </header>
+
+      {/* Center Login Card */}
+      <main className="relative z-10 flex-1 flex items-center justify-center p-4 sm:p-6">
+        <section className="max-w-[420px] w-full bg-zinc-900/85 backdrop-blur-xl border border-fuchsia-900/40 rounded-3xl p-6 sm:p-8 shadow-2xl shadow-black/80 space-y-6">
+          
+          {recoveryMode ? (
+            <form onSubmit={handleRecoverMaster2} className="space-y-4 text-left animate-fade-in">
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecoveryMode(false);
+                    setError('');
+                    setRecoverySuccess(null);
+                  }}
+                  className="p-2 rounded-xl bg-zinc-950 border border-zinc-800 text-zinc-300 hover:text-white transition"
+                  title="Voltar ao login"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                </button>
+                <div>
+                  <h1 className="text-base font-extrabold text-white">Recuperar PIN do Master 2</h1>
+                  <p className="text-[11px] text-zinc-400">Use o código de emergência ou chave mestre.</p>
+                </div>
+              </div>
+
+              {recoverySuccess && (
+                <div className="p-4 rounded-2xl bg-emerald-950/70 border border-emerald-500/50 text-emerald-200 text-xs space-y-2">
+                  <div className="flex items-center gap-2 font-bold text-emerald-300">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+                    <span>{recoverySuccess.message}</span>
+                  </div>
+                  {recoverySuccess.code && (
+                    <div className="mt-1 pt-2 border-t border-emerald-800/40 text-[11px] text-emerald-200">
+                      <span>Novo código de recuperação:</span>
+                      <div className="font-mono bg-zinc-950/70 border border-emerald-700/50 p-2 rounded-lg text-white font-bold mt-1 tracking-wider text-center select-all">
+                        {recoverySuccess.code}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label className="text-xs font-semibold text-zinc-300 block mb-1.5">
+                  Código de Recuperação ou Chave Mestre
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={recoveryCode}
+                  onChange={e => setRecoveryCode(e.target.value)}
+                  placeholder="NW-XXXX-XXXX-XXXX-XXXX"
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-xs text-white placeholder-zinc-600 focus:outline-none focus:border-fuchsia-500 font-mono tracking-wide"
+                />
+              </div>
+
+              <div>
+                <label className="text-xs font-semibold text-zinc-300 block mb-1.5">
+                  Novo PIN Técnico (1 a 6 dígitos)
+                </label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  required
+                  maxLength={6}
+                  value={recoveryNewPin}
+                  onChange={e => setRecoveryNewPin(e.target.value.replace(/[^0-9]/g, ''))}
+                  placeholder="Ex.: 123456"
+                  className="w-full bg-zinc-950 border border-zinc-800 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-zinc-600 focus:outline-none focus:border-fuchsia-500 font-mono tracking-widest text-center"
+                />
+              </div>
+
+              {error && (
+                <p role="alert" className="text-xs text-amber-300 flex items-center gap-1.5 p-2 rounded-xl bg-amber-950/30 border border-amber-800/40">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                  <span>{error}</span>
+                </p>
+              )}
+
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-fuchsia-600 to-pink-600 hover:from-fuchsia-500 hover:to-pink-500 disabled:opacity-50 font-bold text-xs text-white transition shadow-lg shadow-fuchsia-600/20"
+              >
+                {busy ? 'Redefinindo...' : 'Cadastrar Novo PIN e Acessar'}
+              </button>
+            </form>
+          ) : (
+            <div className="space-y-6 animate-fade-in">
+              <div className="text-center space-y-2">
+                <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-fuchsia-600 to-pink-600 flex items-center justify-center text-white mx-auto shadow-xl shadow-fuchsia-600/30">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-fuchsia-400">Acesso Exclusivo</p>
+                <h1 className="text-2xl font-black text-white tracking-tight">Master 2</h1>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Central de Integração do Kit Entregador. Área técnica isolada do painel do lojista.
+                </p>
+              </div>
+
+              <form onSubmit={login} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-300 mb-1.5">
+                    PIN do Master 2
+                  </label>
+                  <input
+                    className="w-full rounded-xl border border-zinc-800 bg-zinc-950 p-3 text-center text-lg font-mono tracking-[0.3em] text-white placeholder-zinc-600 focus:outline-none focus:border-fuchsia-500 transition"
+                    type="password"
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={event => setPassword(event.target.value.replace(/[^0-9]/g, ''))}
+                    inputMode="numeric"
+                    pattern="[0-9]{1,6}"
+                    maxLength={6}
+                    placeholder="••••••"
+                  />
+                </div>
+
+                {error && (
+                  <p role="alert" className="text-xs text-amber-300 flex items-center justify-center gap-1.5 p-2 rounded-xl bg-amber-950/30 border border-amber-800/40">
+                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{error}</span>
+                  </p>
+                )}
+
+                <button
+                  className="w-full py-3 rounded-xl bg-gradient-to-r from-fuchsia-600 to-pink-600 hover:from-fuchsia-500 hover:to-pink-500 disabled:opacity-50 font-bold text-xs text-white transition shadow-lg shadow-fuchsia-600/30 active:scale-[0.99]"
+                  disabled={busy}
+                >
+                  {busy ? 'Validando acesso…' : 'Entrar na Central'}
+                </button>
+              </form>
+
+              <div className="flex items-center justify-between pt-1 text-xs">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecoveryMode(true);
+                    setError('');
+                  }}
+                  className="text-zinc-400 hover:text-fuchsia-300 flex items-center gap-1 transition underline underline-offset-4"
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>Esqueci o PIN</span>
+                </button>
+                <a href="/admin" className="text-zinc-400 hover:text-white transition underline underline-offset-4">
+                  Voltar ao painel modelo
+                </a>
+              </div>
+            </div>
+          )}
+
+          {/* Security Footer Indicator inside Card */}
+          <div className="pt-3 border-t border-zinc-800/80 flex items-center justify-between text-[11px] text-zinc-500">
+            <div className="flex items-center gap-1.5">
+              <ShieldCheck className="w-3.5 h-3.5 text-fuchsia-400" />
+              <span>Sessão Isolada HttpOnly</span>
+            </div>
+            <span>NovaesWeb Lab</span>
+          </div>
+        </section>
+      </main>
+
+      {/* Modern Comprehensive Footer */}
+      <footer className="relative z-10 w-full border-t border-zinc-900 bg-zinc-950/80 backdrop-blur-md px-6 py-4 text-xs text-zinc-500">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-center sm:text-left">
+          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-4">
+            <span className="text-zinc-400 font-semibold">© 2026 NovaesWeb Master 2</span>
+            <span className="hidden sm:inline text-zinc-700">•</span>
+            <span>Central Técnica de Integração Logística</span>
+          </div>
+
+          <div className="flex items-center justify-center gap-4 text-[11px]">
+            <a href="/privacidade" className="hover:text-zinc-300 transition">Privacidade</a>
+            <span className="text-zinc-700">•</span>
+            <a href="/admin" className="hover:text-amber-300 transition">Painel Bella Pizza</a>
+            <span className="text-zinc-700">•</span>
+            <span className="text-fuchsia-400 font-semibold flex items-center gap-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-fuchsia-500" />
+              Isolamento Verificado
+            </span>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
 
   return <main className="min-h-screen bg-zinc-950 text-white"><header className="border-b border-zinc-800 bg-zinc-900/70 px-4 py-5 sm:px-8"><div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-widest text-fuchsia-300">NovaesWeb · laboratório</p><h1 className="mt-1 text-2xl font-black">Master 2 — Central de Integração</h1></div><button type="button" className="min-h-11 rounded-xl border border-zinc-700 px-4" onClick={() => { setChangePin(!changePin); setPinMessage(''); setPassword(''); setNewPin(''); }}>Trocar PIN</button><button onClick={() => void logout()} className="min-h-11 rounded-xl border border-zinc-700 px-4 py-2 text-sm">Sair do Master 2</button></div></header><div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 lg:grid-cols-[240px_1fr] lg:px-8"><aside><nav aria-label="Navegação do Master 2" className="flex flex-wrap gap-2 lg:flex-col">{nav.map(([key, label]) => <button key={key} aria-current={section === key ? 'page' : undefined} onClick={() => { setSection(key); setSaved(false); setError(''); }} className={`min-h-11 rounded-xl px-4 py-3 text-left text-sm font-bold ${section === key ? 'bg-fuchsia-700 text-white' : 'bg-zinc-900 text-zinc-300 hover:bg-zinc-800'}`}>{label}</button>)}</nav><p className="mt-4 text-xs leading-relaxed text-zinc-500">Master 1 autoriza comercialmente. Master 2 prepara e documenta a integração técnica.</p></aside><div className="min-w-0 space-y-5">{pinMessage && <p role="status">{pinMessage}</p>}{changePin && <form onSubmit={updatePin} className="space-y-3 rounded-xl border border-zinc-700 p-4">
     <label className="block">PIN atual<input className={input} type="password" inputMode="numeric" autoComplete="current-password" required pattern="[0-9]{1,6}" maxLength={6} value={password} onChange={event => setPassword(event.target.value.replace(/[^0-9]/g, ''))} /></label>
