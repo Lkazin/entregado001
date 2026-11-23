@@ -1,9 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { PIZZA_FLAVORS, DRINKS, PizzaFlavorMock } from '@/lib/constants';
-import { Plus, Flame, Wine, Sparkles } from 'lucide-react';
-import SkeletonCard from '@/components/SkeletonCard';
+import { Plus, Search, Wine, X } from 'lucide-react';
 
 interface CatalogSectionProps {
   onSelectFlavorForBuilder: (flavor: PizzaFlavorMock) => void;
@@ -12,16 +11,17 @@ interface CatalogSectionProps {
 
 export default function CatalogSection({ onSelectFlavorForBuilder, onAddDrink }: CatalogSectionProps) {
   const [activeTab, setActiveTab] = useState<'todos' | 'tradicional' | 'especial' | 'doce'>('todos');
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    const timer = setTimeout(() => setIsLoading(false), 600);
-    return () => clearTimeout(timer);
-  }, []);
+  const [search, setSearch] = useState('');
 
   const filteredFlavors = PIZZA_FLAVORS.filter(flavor => {
-    if (activeTab === 'todos') return true;
-    return flavor.category === activeTab;
+    const matchCategory = activeTab === 'todos' || flavor.category === activeTab;
+    if (!matchCategory) return false;
+    const term = search.trim().toLowerCase();
+    if (!term) return true;
+    return [flavor.name, flavor.description, ...(flavor.tags || [])]
+      .join(' ')
+      .toLowerCase()
+      .includes(term);
   });
 
   return (
@@ -37,7 +37,7 @@ export default function CatalogSection({ onSelectFlavorForBuilder, onAddDrink }:
             Clique em qualquer sabor para personalizar tamanho, bordas e combinar com outros sabores no montador.
           </p>
 
-          {/* Abas de Categoria */}
+          {/* Abas de Categoria e Busca */}
           <div className="flex flex-wrap justify-center gap-2 mt-6">
             {[
               { id: 'todos', label: 'Todos os Sabores' },
@@ -47,33 +47,67 @@ export default function CatalogSection({ onSelectFlavorForBuilder, onAddDrink }:
             ].map((tab) => (
               <button
                 key={tab.id}
+                type="button"
+                aria-pressed={activeTab === tab.id}
                 onClick={() => setActiveTab(tab.id as any)}
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition duration-150 ${
+                className={`min-h-11 px-4 py-2 rounded-xl text-xs font-bold transition duration-150 active:scale-[0.98] ${
                   activeTab === tab.id
                     ? 'bg-gradient-to-r from-pizza-gold-dark via-pizza-gold to-pizza-gold-light text-pizza-black shadow-gold-sm'
-                    : 'bg-zinc-900 text-zinc-400 hover:text-white hover:bg-zinc-800'
+                    : 'bg-zinc-900 border border-zinc-800 text-zinc-300 hover:text-white hover:bg-zinc-800'
                 }`}
               >
                 {tab.label}
               </button>
             ))}
           </div>
+
+          <div className="mt-4 flex flex-col sm:flex-row items-center gap-3 max-w-xl mx-auto">
+            <div className="relative flex-1 w-full">
+              <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" aria-hidden="true" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Buscar sabor ou ingrediente..."
+                aria-label="Buscar sabor ou ingrediente"
+                className="w-full min-h-11 pl-10 pr-9 py-2 rounded-xl bg-zinc-900/90 border border-zinc-800 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500/60"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Limpar busca"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white p-1"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+            <span className="font-mono text-xs tabular-nums text-zinc-400 px-3 py-2 rounded-xl bg-zinc-900/60 border border-zinc-800/80 shrink-0">
+              [{filteredFlavors.length} {filteredFlavors.length === 1 ? 'sabor' : 'sabores'}]
+            </span>
+          </div>
         </div>
 
         {/* Grade de Sabores de Pizza */}
+        {filteredFlavors.length === 0 ? (
+          <div className="mb-16 rounded-2xl border border-zinc-800/80 bg-zinc-900/40 p-10 text-center space-y-2">
+            <p className="text-sm font-bold text-white">Nenhum sabor encontrado para essa busca</p>
+            <p className="text-xs text-zinc-400">Limpe o filtro ou explore outra categoria do cardápio.</p>
+          </div>
+        ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 mb-16">
-          {isLoading ? (
-            Array.from({ length: 6 }).map((_, i) => <SkeletonCard key={i} variant="flavor" />)
-          ) : (
-            filteredFlavors.map((flavor) => (
+          {filteredFlavors.map((flavor) => (
             <div
               key={flavor.id}
-              className="bg-zinc-900/60 border border-zinc-800/80 rounded-2xl overflow-hidden hover:border-zinc-700 hover:bg-zinc-900 transition-all duration-300 flex flex-col group shadow-lg"
+              className="bg-zinc-900/70 border border-zinc-800/80 rounded-2xl overflow-hidden hover:-translate-y-0.5 hover:border-amber-500/40 hover:bg-zinc-900 transition-all duration-300 flex flex-col group shadow-lg"
             >
               <div className="relative h-48 overflow-hidden">
                 <img
                   src={flavor.image}
                   alt={flavor.name}
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-full object-cover group-hover:scale-105 transition duration-500"
                 />
                 <div className="absolute top-3 left-3 flex gap-1.5 flex-wrap">
@@ -106,7 +140,7 @@ export default function CatalogSection({ onSelectFlavorForBuilder, onAddDrink }:
                   <a
                     href="#montar-pizza"
                     onClick={() => onSelectFlavorForBuilder(flavor)}
-                    className="px-3.5 py-2 rounded-xl bg-zinc-800 hover:bg-pizza-gold text-pizza-black hover:text-pizza-black text-xs font-bold transition flex items-center gap-1.5 shadow-md"
+                    className="min-h-10 px-3.5 py-2 rounded-xl bg-zinc-800 border border-zinc-700 hover:border-amber-400 hover:bg-pizza-gold text-white hover:text-pizza-black text-xs font-bold transition flex items-center gap-1.5 shadow-md active:scale-[0.98]"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Montar Pizza
@@ -114,9 +148,9 @@ export default function CatalogSection({ onSelectFlavorForBuilder, onAddDrink }:
                 </div>
               </div>
             </div>
-          ))
-          )}
+          ))}
         </div>
+        )}
 
         {/* SEÇÃO DE BEBIDAS */}
         <div id="bebidas" className="pt-10 border-t border-zinc-900">
@@ -132,11 +166,11 @@ export default function CatalogSection({ onSelectFlavorForBuilder, onAddDrink }:
             {DRINKS.map((drink) => (
               <div
                 key={drink.id}
-                className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 flex flex-col justify-between hover:border-zinc-700 transition"
+                className="p-4 rounded-xl bg-zinc-900/70 border border-zinc-800 flex flex-col justify-between hover:-translate-y-0.5 hover:border-amber-500/40 transition-all duration-200"
               >
                 <div>
                   <h4 className="font-bold text-sm text-white">{drink.name}</h4>
-                  <p className="text-[11px] text-zinc-500 mt-1">{drink.desc}</p>
+                  <p className="text-[11px] text-zinc-400 mt-1">{drink.desc}</p>
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-zinc-800/60 flex items-center justify-between">
@@ -146,8 +180,9 @@ export default function CatalogSection({ onSelectFlavorForBuilder, onAddDrink }:
                   <button
                     type="button"
                     onClick={() => onAddDrink(drink)}
-                    className="p-1.5 rounded-lg bg-zinc-800 hover:bg-pizza-gold text-pizza-black hover:text-pizza-black transition"
+                    className="min-h-9 min-w-9 p-2 rounded-lg bg-zinc-800 border border-zinc-700 hover:border-amber-400 hover:bg-pizza-gold text-white hover:text-pizza-black transition active:scale-[0.96]"
                     title="Adicionar ao carrinho"
+                    aria-label={`Adicionar ${drink.name} ao carrinho`}
                   >
                     <Plus className="w-4 h-4" />
                   </button>

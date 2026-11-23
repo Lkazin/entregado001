@@ -43,7 +43,7 @@ export default function Navbar({ cartCount, cartTotal, onOpenCart }: NavbarProps
         </Link>
 
         {/* Links Centrais */}
-        <nav className="hidden xl:flex items-center gap-6 text-sm font-medium text-zinc-300">
+        <nav className="hidden lg:flex items-center gap-5 xl:gap-6 text-sm font-medium text-zinc-300">
           <a href="#cardapio" className="hover:text-pizza-gold transition relative after:absolute after:left-0 after:-bottom-1 after:h-px after:w-0 after:bg-pizza-gold hover:after:w-full after:transition-all">
             Cardápio
           </a>
@@ -53,8 +53,8 @@ export default function Navbar({ cartCount, cartTotal, onOpenCart }: NavbarProps
           <a href="#bebidas" className="hover:text-pizza-gold transition relative after:absolute after:left-0 after:-bottom-1 after:h-px after:w-0 after:bg-pizza-gold hover:after:w-full after:transition-all">
             Bebidas
           </a>
-          <Link href="/admin" className="text-xs text-zinc-500 hover:text-pizza-gold transition flex items-center gap-1 bg-pizza-card px-3 py-1.5 rounded-lg border border-pizza-border hover:border-pizza-gold/40">
-            <LayoutDashboard className="w-3.5 h-3.5" />
+          <Link href="/admin" className="text-xs font-semibold text-zinc-200 hover:text-amber-300 transition flex items-center gap-1.5 bg-zinc-900/90 px-3 py-2 rounded-xl border border-zinc-700/80 hover:border-amber-500/40">
+            <LayoutDashboard className="w-3.5 h-3.5 text-amber-400" />
             Painel Lojista
           </Link>
         </nav>

@@ -159,3 +159,16 @@ h1, h2, h3, h4, .font-serif {
 .admin-tabs > button { flex-shrink:0; white-space:nowrap; }
 .admin-kanban { display:grid; grid-template-columns:repeat(5,minmax(280px,1fr)); gap:1rem; overflow-x:auto; padding-bottom:12px; scroll-snap-type:x proximity; max-width:100%; }
 .admin-kanban > div { min-width:0; scroll-snap-align:start; }
+
+/* Subtle panel transition honoring reduced motion */
+.admin-panel-enter {
+  opacity: 1;
+  translate: 0 0;
+  transition: opacity 0.22s ease-out, translate 0.22s ease-out;
+}
+@starting-style {
+  .admin-panel-enter {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}

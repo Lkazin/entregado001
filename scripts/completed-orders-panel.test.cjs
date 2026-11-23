@@ -176,7 +176,7 @@ test('admin panel removes 6. Concluídos from Kanban and Kit Premium from store 
   assert.doesNotMatch(adminSource, /Kit Premium · Implantação/);
   assert.doesNotMatch(adminSource, /premium_kit/);
   assert.match(adminSource, /activeTab === 'completed'/);
-  assert.match(adminSource, /Concluídos \(/);
+  assert.match(adminSource, />Concluídos<\/span>/);
   assert.match(adminSource, /\/admin\/laboratorio/);
   assert.ok(fs.existsSync('src/app/admin/laboratorio/page.tsx'));
   assert.ok(fs.existsSync('src/app/api/admin/bella-lab/route.ts'));

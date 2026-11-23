@@ -4,10 +4,10 @@ import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { 
   Bell, Volume2, VolumeX, Maximize2, Minimize2,
-  Flame, LayoutDashboard, ShoppingCart, UtensilsCrossed, Bike, Settings, 
+  Flame, Pizza, LayoutGrid, ShoppingCart, Store, UtensilsCrossed, Bike, Settings, 
   CheckCircle2, Clock, AlertTriangle, ArrowRight, Printer, XCircle, Search, 
-  UserPlus, ShieldAlert, KeyRound, Check, RefreshCw, Send, Lock, PlusCircle,
-  Copy, MessageSquare, MessageCircle, Trash2, CheckSquare, Square, X, MapPin, Package, Users, Star
+  UserPlus, UserRound, ShieldAlert, KeyRound, Check, RefreshCw, Send, Lock, PlusCircle,
+  Copy, MessageSquare, MessageCircle, Trash2, CheckSquare, Square, X, MapPin, Package, Users, Star, FlaskConical
 } from 'lucide-react';
 import { PIZZA_FLAVORS } from '@/lib/constants';
 
@@ -214,6 +214,10 @@ export default function AdminDashboardPage() {
   }, []);
   const [canceledSearch, setCanceledSearch] = useState('');
   const [ordersSearch, setOrdersSearch] = useState('');
+  const [kanbanQuickFilter, setKanbanQuickFilter] = useState<'all' | 'delayed' | 'pix' | 'ready'>('all');
+  const [menuSearch, setMenuSearch] = useState('');
+  const [menuCategory, setMenuCategory] = useState<'todos' | 'tradicional' | 'especial' | 'doce'>('todos');
+  const [pausedFlavors, setPausedFlavors] = useState<Record<string, boolean>>({});
 
   // Estado REAL sem dados fakes (carregados da API e do banco)
   const [orders, setOrders] = useState<AdminOrder[]>([]);
@@ -1305,59 +1309,76 @@ export default function AdminDashboardPage() {
       )}
 
       {/* Topo do Painel Administrativo (Recolhivel no Modo Cozinha) */}
-      <header className={`border-b border-zinc-800 bg-zinc-900/90 backdrop-blur-md px-3 sm:px-6 py-3 sm:py-4 sticky top-0 z-30 transition-all duration-300 ${
+      <header className={`border-b border-zinc-800/90 bg-[#0b0b0d]/95 backdrop-blur-md px-3 sm:px-6 py-3 sm:py-4 sticky top-0 z-30 transition-all duration-300 ${
         isHeaderCollapsed ? 'hidden' : 'block'
       }`}>
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           
           <div className="flex items-center flex-wrap gap-2 sm:gap-3">
-            <button ref={navigationButtonRef} type="button" aria-expanded={navigationOpen} aria-controls="admin-navigation" onClick={() => setNavigationOpen(true)} className="rounded-xl border border-zinc-700 bg-zinc-800 px-4 py-2 text-sm font-bold hover:bg-zinc-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-red-400">☰ Menu {delayedOrderCount > 0 && <span className="ml-2 rounded-full bg-red-600 px-2 py-0.5 text-xs text-white" aria-label={`${delayedOrderCount} pedidos atrasados`}>{delayedOrderCount}</span>}</button>
-            <Link href="/" className="flex items-center gap-2 group">
-              <div className="w-8 h-8 rounded-xl bg-red-600 flex items-center justify-center text-white">
-                <Flame className="w-5 h-5 text-amber-300" />
+            <button
+              ref={navigationButtonRef}
+              type="button"
+              aria-expanded={navigationOpen}
+              aria-controls="admin-navigation"
+              onClick={() => setNavigationOpen(true)}
+              className="min-h-10 rounded-xl border border-zinc-800 bg-zinc-900/90 px-4 py-2 text-sm font-bold text-white transition hover:border-amber-500/40 hover:bg-zinc-900 active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400"
+            >
+              ☰ Menu{' '}
+              {delayedOrderCount > 0 && (
+                <span className="ml-2 rounded-full bg-red-600 px-2 py-0.5 text-xs text-white" aria-label={`${delayedOrderCount} pedidos atrasados`}>
+                  {delayedOrderCount}
+                </span>
+              )}
+            </button>
+            <Link href="/" className="flex items-center gap-2.5 group">
+              <div className="w-8 h-8 rounded-xl border border-amber-500/35 bg-amber-950/40 flex items-center justify-center text-amber-400 transition group-hover:border-amber-400">
+                <Pizza className="w-4 h-4 -rotate-12" aria-hidden="true" />
               </div>
               <span className="font-extrabold text-base tracking-tight text-white">
-                BELLA <span className="text-red-500">PIZZA</span>
+                BELLA <span className="text-amber-400">PIZZA</span>
               </span>
             </Link>
-            <span className="text-zinc-600">/</span>
-            <span className="text-xs font-bold px-2 py-0.5 rounded bg-zinc-800 text-zinc-300">
+            <span className="text-zinc-700">/</span>
+            <span className="text-xs font-semibold px-2.5 py-1 rounded-lg border border-zinc-800 bg-zinc-900 text-zinc-300">
               Painel do Lojista
             </span>
-            <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800/40 text-[11px] font-semibold">
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-950/60 text-emerald-400 border border-emerald-800/40 text-[11px] font-semibold">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-              <span>Atualização automática</span>
+              <span>Tempo real</span>
             </div>
           </div>
 
           <div className="flex items-center flex-wrap gap-2">
             <StoreNotificationCenter getHeaders={getAdminHeaders} onOpenOrder={id=>setDetailOrderId(id)} onOpenRatings={()=>setActiveTab('ratings')} floating={isHeaderCollapsed} />
             <button
+              type="button"
               onClick={() => fetchData()}
               disabled={isRefreshing}
-              className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-white transition"
+              className="min-h-9 p-2 rounded-xl border border-zinc-800 bg-zinc-900 hover:border-amber-500/40 hover:bg-zinc-800 text-zinc-300 hover:text-white transition active:scale-[0.96]"
               title="Atualizar agora"
+              aria-label="Atualizar dados agora"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-red-500' : ''}`} />
+              <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin text-amber-400' : ''}`} />
             </button>
             <Link
               href="/"
-              className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold text-zinc-300 hover:text-white transition"
+              className="min-h-9 inline-flex items-center px-3 py-1.5 rounded-xl border border-zinc-800 bg-zinc-900 hover:border-amber-500/40 hover:bg-zinc-800 text-xs font-semibold text-zinc-300 hover:text-white transition"
             >
               Ver Site Público
             </Link>
             {timelineStoreKey(storeSettings.storeId) === 'store_bella_pizza' && (
               <Link
                 href="/admin/laboratorio"
-                className="px-3 py-1.5 rounded-lg bg-fuchsia-950/70 hover:bg-fuchsia-900 border border-fuchsia-700/50 text-xs font-bold text-fuchsia-200 hover:text-white transition"
+                className="min-h-9 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 hover:border-amber-500/40 text-xs font-semibold text-zinc-200 hover:text-white transition"
               >
-                Laboratório Bela Pizza
+                <FlaskConical className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
+                <span>Laboratório Bela Pizza</span>
               </Link>
             )}
             <button
               type="button"
               onClick={() => setActiveTab('first_access')}
-              className="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-black transition flex items-center gap-1.5 shadow-md shadow-amber-500/20"
+              className="min-h-9 px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-zinc-950 text-xs font-black transition flex items-center gap-1.5 shadow-md shadow-amber-500/15 active:scale-[0.98]"
               title="Cadastrar motoboy e gerar código para o aplicativo NovaesWeb Entregador"
             >
               <KeyRound className="w-3.5 h-3.5" />
@@ -1365,11 +1386,12 @@ export default function AdminDashboardPage() {
             </button>
 
             <button
+              type="button"
               onClick={() => {
                 sessionStorage.removeItem('novaesweb_admin_auth');
                 setIsAuthenticated(false);
               }}
-              className="px-3 py-1.5 rounded-lg bg-red-950/60 hover:bg-red-900 border border-red-800 text-xs font-semibold text-red-300 transition flex items-center gap-1.5"
+              className="min-h-9 px-3 py-1.5 rounded-xl bg-zinc-900 hover:bg-red-950/60 border border-zinc-800 hover:border-red-800/70 text-xs font-semibold text-zinc-300 hover:text-red-300 transition flex items-center gap-1.5 active:scale-[0.98]"
               title="Bloquear Painel"
             >
               <Lock className="w-3 h-3" />
@@ -1380,134 +1402,224 @@ export default function AdminDashboardPage() {
         </div>
 
         {/* Abas Principais de Navegação */}
-        <AdminNavigationDrawer open={navigationOpen} onClose={() => setNavigationOpen(false)} triggerRef={navigationButtonRef}>
-        <nav id="admin-navigation" aria-label="Seções do painel" className="admin-tabs grid gap-2 text-sm font-bold [&>button]:justify-start [&>button]:text-left [&>button]:!whitespace-normal">
-          <button
-            aria-current={activeTab === 'kanban' ? 'page' : undefined} onClick={() => setActiveTab('kanban')}
-            className={`px-4 py-2 rounded-xl flex items-center gap-2 transition ${
-              activeTab === 'kanban'
-                ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-          >
-            <ShoppingCart className="w-4 h-4" />
-            <span>Pedidos ({orders.filter(o => !isCompletedOrder(o) && !isCanceledOrder(o)).length}) {delayedOrderCount > 0 && <span className="ml-1 rounded-full bg-red-950 px-2 py-0.5 text-xs text-red-200">{delayedOrderCount} atrasados</span>}</span>
-          </button>
+        <AdminNavigationDrawer
+          open={navigationOpen}
+          onClose={() => setNavigationOpen(false)}
+          triggerRef={navigationButtonRef}
+          storeName={storeSettings.storeName}
+        >
+        {(() => {
+          const activeOrdersCount = orders.filter(o => !isCompletedOrder(o) && !isCanceledOrder(o)).length;
+          const pickupActiveCount = orders.filter(o => isPickupOrder(o) && !isCompletedOrder(o) && !isCanceledOrder(o)).length;
+          const completedCount = orders.filter(isCompletedOrder).length;
+          const canceledCount = orders.filter(isCanceledOrder).length;
+          const onlineDriversCount = drivers.filter(d => d.presence === 'disponivel').length;
+          const navItem = (active: boolean) =>
+            `group flex min-h-11 w-full items-center gap-3.5 rounded-xl px-3 py-2.5 text-left text-[15px] font-medium transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400 ${
+              active
+                ? 'border-l-4 border-l-amber-400 bg-zinc-900/90 pl-2.5 font-semibold text-white'
+                : 'text-zinc-200 hover:bg-zinc-900/60 hover:text-white'
+            }`;
+          const sectionHeader = (title: string) => (
+            <div className="mt-4 mb-1.5 flex items-center gap-3 px-2" role="presentation">
+              <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+                {title}
+              </span>
+              <span className="h-px flex-1 bg-zinc-800/80" />
+            </div>
+          );
 
-          <button
-            type="button"
-            aria-current={activeTab === 'completed' ? 'page' : undefined} onClick={() => setActiveTab('completed')}
-            className={`px-4 py-2 rounded-xl flex items-center gap-2 transition ${
-              activeTab === 'completed'
-                ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-          >
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-            <span>Concluídos ({orders.filter(isCompletedOrder).length})</span>
-          </button>
+          return (
+            <nav id="admin-navigation" aria-label="Seções do painel" className="flex flex-1 flex-col gap-0.5">
+              <button
+                type="button"
+                aria-current={activeTab === 'overview' ? 'page' : undefined}
+                onClick={() => setActiveTab('overview')}
+                className={navItem(activeTab === 'overview')}
+              >
+                <LayoutGrid className="h-5 w-5 shrink-0 text-zinc-300" strokeWidth={1.75} aria-hidden="true" />
+                <span>Visão geral</span>
+              </button>
 
-          <button
-            aria-current={activeTab === 'first_access' ? 'page' : undefined} onClick={() => setActiveTab('first_access')}
-            className={`px-4 py-2 rounded-xl flex items-center gap-2 transition ${
-              activeTab === 'first_access'
-                ? 'bg-amber-500 text-zinc-950 font-black shadow-lg shadow-amber-500/30'
-                : 'text-amber-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-          >
-            <KeyRound className="w-4 h-4 text-amber-400" />
-            <span>Cadastrar Motoboy (Primeiro Acesso)</span>
-          </button>
+              {sectionHeader('Pedidos')}
 
-          <button
-            aria-current={activeTab === 'logistics' ? 'page' : undefined} onClick={() => setActiveTab('logistics')}
-            className={`px-4 py-2 rounded-xl flex items-center gap-2 transition ${
-              activeTab === 'logistics'
-                ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-          >
-            <Bike className="w-4 h-4" />
-            <span>Módulo de Logística ({drivers.filter(d => d.presence === 'disponivel').length} Online)</span>
-          </button>
+              <button
+                type="button"
+                aria-current={activeTab === 'kanban' ? 'page' : undefined}
+                onClick={() => setActiveTab('kanban')}
+                className={navItem(activeTab === 'kanban')}
+              >
+                <ShoppingCart className="h-5 w-5 shrink-0 text-zinc-300" strokeWidth={1.75} aria-hidden="true" />
+                <span className="flex-1 truncate">Pedidos</span>
+                {delayedOrderCount > 0 && (
+                  <span className="rounded-full bg-red-950 px-2 py-0.5 text-[11px] font-semibold text-red-200">
+                    {delayedOrderCount} atrasados
+                  </span>
+                )}
+                <span className="ml-auto font-mono text-xs tabular-nums text-zinc-400">[{activeOrdersCount}]</span>
+              </button>
 
-          <button
-            aria-current={activeTab === 'overview' ? 'page' : undefined} onClick={() => setActiveTab('overview')}
-            className={`px-4 py-2 rounded-xl flex items-center gap-2 transition ${
-              activeTab === 'overview'
-                ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-          >
-            <LayoutDashboard className="w-4 h-4" />
-            <span>Visão Geral</span>
-          </button>
+              <button
+                type="button"
+                aria-current={activeTab === 'store_pickup' ? 'page' : undefined}
+                onClick={() => setActiveTab('store_pickup')}
+                className={navItem(activeTab === 'store_pickup')}
+              >
+                <Store className="h-5 w-5 shrink-0 text-zinc-300" strokeWidth={1.75} aria-hidden="true" />
+                <span className="flex-1 truncate">Retirada na loja</span>
+                <span className="ml-auto font-mono text-xs tabular-nums text-zinc-400">[{pickupActiveCount}]</span>
+              </button>
 
-          <button
-            aria-current={activeTab === 'menu' ? 'page' : undefined} onClick={() => setActiveTab('menu')}
-            className={`px-4 py-2 rounded-xl flex items-center gap-2 transition ${
-              activeTab === 'menu'
-                ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-          >
-            <UtensilsCrossed className="w-4 h-4" />
-            <span>Cardápio & Preços</span>
-          </button>
+              <button
+                type="button"
+                aria-current={activeTab === 'completed' ? 'page' : undefined}
+                onClick={() => setActiveTab('completed')}
+                className={navItem(activeTab === 'completed')}
+              >
+                <CheckCircle2 className="h-5 w-5 shrink-0 text-zinc-300" strokeWidth={1.75} aria-hidden="true" />
+                <span className="flex-1 truncate">Concluídos</span>
+                <span className="ml-auto font-mono text-xs tabular-nums text-zinc-400">[{completedCount}]</span>
+              </button>
 
-          <button
-            aria-current={activeTab === 'settings' ? 'page' : undefined} onClick={() => setActiveTab('settings')}
-            className={`px-4 py-2 rounded-xl flex items-center gap-2 transition ${
-              activeTab === 'settings'
-                ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-            <span>Configurações</span>
-          </button>
+              <button
+                type="button"
+                aria-current={activeTab === 'canceled' ? 'page' : undefined}
+                onClick={() => setActiveTab('canceled')}
+                className={navItem(activeTab === 'canceled')}
+              >
+                <XCircle className="h-5 w-5 shrink-0 text-zinc-300" strokeWidth={1.75} aria-hidden="true" />
+                <span className="flex-1 truncate">Pedidos cancelados</span>
+                <span className="ml-auto font-mono text-xs tabular-nums text-zinc-400">[{canceledCount}]</span>
+              </button>
 
-          <button type="button" aria-current={activeTab === 'customers' ? 'page' : undefined} onClick={()=>setActiveTab('customers')} className={`px-4 py-2 rounded-xl flex items-center gap-2 transition ${activeTab==='customers'?'bg-red-600 text-white':'text-zinc-400 hover:text-white hover:bg-zinc-800/60'}`}>
-            <Users className="h-4 w-4"/><span>Clientes</span>
-          </button>
+              {sectionHeader('Logística')}
 
-          <button
-            type="button"
-            aria-current={activeTab === 'ratings' ? 'page' : undefined} onClick={() => setActiveTab('ratings')}
-            className={`px-4 py-2 rounded-xl flex items-center gap-2 transition ${
-              activeTab === 'ratings'
-                ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-          >
-            <Star className="w-4 h-4 text-amber-400 fill-amber-400" />
-            <span>Avaliações dos Clientes</span>
-          </button>
+              <button
+                type="button"
+                aria-current={activeTab === 'logistics' ? 'page' : undefined}
+                onClick={() => setActiveTab('logistics')}
+                className={navItem(activeTab === 'logistics')}
+              >
+                <Bike className="h-5 w-5 shrink-0 text-zinc-300" strokeWidth={1.75} aria-hidden="true" />
+                <span className="flex-1 truncate">Módulo de logística</span>
+                <span className="ml-auto inline-flex items-center gap-2 font-mono text-xs tabular-nums text-zinc-300">
+                  <span
+                    className={`h-2 w-2 rounded-full ${onlineDriversCount > 0 ? 'bg-emerald-400' : 'bg-zinc-600'}`}
+                    aria-hidden="true"
+                  />
+                  [{onlineDriversCount} online]
+                </span>
+              </button>
 
-          <button
-            aria-current={activeTab === 'canceled' ? 'page' : undefined} onClick={() => setActiveTab('canceled')}
-            className={`px-4 py-2 rounded-xl flex items-center gap-2 transition ${
-              activeTab === 'canceled'
-                ? 'bg-red-600 text-white shadow-lg shadow-red-600/30'
-                : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
-            }`}
-          >
-            <XCircle className="w-4 h-4 text-red-400" />
-            <span>Pedidos Cancelados ({orders.filter(o => o.status === 'cancelado').length})</span>
-          </button>
-          <button type="button" aria-current={activeTab === 'store_pickup' ? 'page' : undefined} onClick={() => setActiveTab('store_pickup')} className="rounded-xl px-4 py-2 text-cyan-200 hover:bg-zinc-800">Retirada na loja ({orders.filter(o => isPickupOrder(o) && !isCompletedOrder(o) && !isCanceledOrder(o)).length})</button>
-          {timelineStoreKey(storeSettings.storeId) === 'store_bella_pizza' && <Link href="/admin/laboratorio" className="rounded-xl px-4 py-2 text-fuchsia-200 hover:bg-zinc-800">Laboratório Bela Pizza</Link>}
-        </nav>
+              <button
+                type="button"
+                aria-current={activeTab === 'first_access' ? 'page' : undefined}
+                onClick={() => setActiveTab('first_access')}
+                className={`mt-1 flex min-h-14 w-full items-center gap-3.5 rounded-xl border px-3 py-2.5 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400 ${
+                  activeTab === 'first_access'
+                    ? 'border-amber-500/50 border-l-4 border-l-amber-400 bg-[#36250b] shadow-lg shadow-amber-950/30'
+                    : 'border-amber-700/30 border-l-4 border-l-amber-500 bg-[#2b1e0a]/90 hover:bg-[#36250b]'
+                }`}
+              >
+                <UserRound className="h-5 w-5 shrink-0 text-amber-400" strokeWidth={1.75} aria-hidden="true" />
+                <span className="min-w-0">
+                  <span className="block text-[15px] font-bold leading-tight text-white">Cadastrar motoboy</span>
+                  <span className="mt-0.5 block text-xs font-normal text-zinc-300/90">Primeiro acesso</span>
+                </span>
+              </button>
+
+              {sectionHeader('Gestão')}
+
+              <button
+                type="button"
+                aria-current={activeTab === 'menu' ? 'page' : undefined}
+                onClick={() => setActiveTab('menu')}
+                className={navItem(activeTab === 'menu')}
+              >
+                <UtensilsCrossed className="h-5 w-5 shrink-0 text-zinc-300" strokeWidth={1.75} aria-hidden="true" />
+                <span>Cardápio & preços</span>
+              </button>
+
+              <button
+                type="button"
+                aria-current={activeTab === 'customers' ? 'page' : undefined}
+                onClick={() => setActiveTab('customers')}
+                className={navItem(activeTab === 'customers')}
+              >
+                <Users className="h-5 w-5 shrink-0 text-zinc-300" strokeWidth={1.75} aria-hidden="true" />
+                <span>Clientes</span>
+              </button>
+
+              <button
+                type="button"
+                aria-current={activeTab === 'ratings' ? 'page' : undefined}
+                onClick={() => setActiveTab('ratings')}
+                className={navItem(activeTab === 'ratings')}
+              >
+                <Star className="h-5 w-5 shrink-0 text-zinc-300" strokeWidth={1.75} aria-hidden="true" />
+                <span>Avaliações dos clientes</span>
+              </button>
+
+              <button
+                type="button"
+                aria-current={activeTab === 'settings' ? 'page' : undefined}
+                onClick={() => setActiveTab('settings')}
+                className={navItem(activeTab === 'settings')}
+              >
+                <Settings className="h-5 w-5 shrink-0 text-zinc-300" strokeWidth={1.75} aria-hidden="true" />
+                <span>Configurações</span>
+              </button>
+
+              {timelineStoreKey(storeSettings.storeId) === 'store_bella_pizza' && (
+                <div className="mt-auto pt-4">
+                  <div className="mb-3 h-px bg-zinc-800/90" aria-hidden="true" />
+                  <Link
+                    href="/admin/laboratorio"
+                    className="group flex min-h-11 w-full items-center gap-3.5 rounded-xl px-3 py-2.5 text-[15px] font-medium text-zinc-200 transition hover:bg-zinc-900/70 hover:text-white focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-400"
+                  >
+                    <FlaskConical className="h-5 w-5 shrink-0 text-zinc-300" strokeWidth={1.75} aria-hidden="true" />
+                    <span>Laboratório Bela Pizza</span>
+                  </Link>
+                </div>
+              )}
+            </nav>
+          );
+        })()}
         </AdminNavigationDrawer>
-        <div className="mt-3 border-t border-zinc-800 pt-3 text-sm font-bold text-zinc-200">
-          {{ store_pickup: 'Pedidos para retirar na loja', kanban: 'Pedidos', completed: 'Concluídos', logistics: 'Logística e entregadores', overview: 'Visão geral e relatórios', menu: 'Cardápio e preços', settings: 'Configurações', customers: 'Clientes e endereços', ratings: 'Avaliações dos clientes', canceled: 'Pedidos cancelados', first_access: 'Cadastrar entregador' }[activeTab]}
+        <div className="mt-3 border-t border-zinc-800/80 pt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-sm font-bold text-zinc-100">
+            {{ store_pickup: 'Pedidos para retirar na loja', kanban: 'Pedidos', completed: 'Concluídos', logistics: 'Logística e entregadores', overview: 'Visão geral e relatórios', menu: 'Cardápio e preços', settings: 'Configurações', customers: 'Clientes e endereços', ratings: 'Avaliações dos clientes', canceled: 'Pedidos cancelados', first_access: 'Cadastrar entregador' }[activeTab]}
+          </div>
+          <div className="hidden md:flex flex-wrap items-center gap-1.5 text-xs" role="navigation" aria-label="Atalhos rápidos do painel">
+            {([
+              ['kanban', 'Pedidos', orders.filter(o => !isCompletedOrder(o) && !isCanceledOrder(o)).length],
+              ['store_pickup', 'Retirada', orders.filter(o => isPickupOrder(o) && !isCompletedOrder(o) && !isCanceledOrder(o)).length],
+              ['completed', 'Concluídos', orders.filter(isCompletedOrder).length],
+              ['logistics', 'Logística', `${drivers.filter(d => d.presence === 'disponivel').length} online`],
+              ['overview', 'Visão geral', null],
+            ] as const).map(([key, label, badge]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setActiveTab(key)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 font-semibold transition active:scale-[0.98] ${
+                  activeTab === key
+                    ? 'bg-[#2b1e0a] text-amber-300 border border-amber-500/40'
+                    : 'text-zinc-400 hover:text-white hover:bg-zinc-900 border border-transparent'
+                }`}
+              >
+                <span>{label}</span>
+                {badge !== null && <span className="font-mono text-[11px] tabular-nums text-zinc-400">[{badge}]</span>}
+              </button>
+            ))}
+          </div>
         </div>
       </header>
 
       {/* Alerta de Despacho */}
       {dispatchAlert && (
-        <div role="status" className="bg-zinc-950/90 border-b border-zinc-700 p-3 text-center text-xs font-bold text-zinc-200 flex items-center justify-center gap-2">
-          <Bell className="w-4 h-4" />
+        <div role="status" className="bg-zinc-950/90 border-b border-amber-500/30 p-3 text-center text-xs font-bold text-amber-200 flex items-center justify-center gap-2">
+          <Bell className="w-4 h-4 text-amber-400" />
           <span>{dispatchAlert}</span>
         </div>
       )}
@@ -1515,6 +1627,7 @@ export default function AdminDashboardPage() {
       {/* Conteúdo Dinâmico por Aba */}
       <main className={`flex-1 p-3 sm:p-5 lg:p-6 w-full max-w-none mx-auto ${isHeaderCollapsed ? 'pt-16 sm:pt-16' : ''}`}>
         <div className="mb-4"><OrderDelayAlerts orders={orders.filter(order => !isPickupOrder(order))} now={stageNow} storeId={storeSettings.storeId} onOpenOrder={setDetailOrderId} muted={isMuted}/></div>
+        <div key={activeTab} className="admin-panel-enter">
         
         {/* ABA 1: KANBAN DE PEDIDOS */}
         {activeTab === 'store_pickup' && <StorePickupOrders orders={orders.filter(isPickupOrder)} now={stageNow} onDetails={setDetailOrderId} onCancel={id => {const order = orders.find(o => o.id === id); if (order) handleOpenCancelModal(order);}} onStatus={async (orderId, status) => { const response = await fetch('/api/orders', {method:'PATCH', headers:getAdminHeaders(), body:JSON.stringify({orderId,status})}); const data = await response.json().catch(() => ({})); if (!response.ok || data.success !== true) throw new Error(data.error || 'Não foi possível confirmar a retirada.'); await fetchData(true); }} />}
@@ -1600,24 +1713,58 @@ export default function AdminDashboardPage() {
               </div>
             </div>
 
-            {/* Busca de pedidos */}
-            <div className="max-w-md flex items-center gap-2">
-              <input
-                type="text"
-                placeholder="Buscar pedido (#, nome, telefone, endereço)..."
-                value={ordersSearch}
-                onChange={(e) => setOrdersSearch(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-pizza-gold/50"
-              />
-              {ordersSearch && (
-                <button
-                  type="button"
-                  onClick={() => setOrdersSearch('')}
-                  className="px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs transition"
-                >
-                  Limpar
-                </button>
-              )}
+            {/* Busca e Filtros Rápidos do Kanban */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="max-w-md w-full flex items-center gap-2">
+                <input
+                  type="text"
+                  placeholder="Buscar pedido (#, nome, telefone, endereço)..."
+                  value={ordersSearch}
+                  onChange={(e) => setOrdersSearch(e.target.value)}
+                  className="w-full min-h-10 px-3.5 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500/60"
+                />
+                {ordersSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setOrdersSearch('')}
+                    className="min-h-10 px-3 py-2 rounded-xl bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs transition"
+                  >
+                    Limpar
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filtros rápidos do Kanban">
+                {(() => {
+                  const activeKanban = orders.filter(o => !isPickupOrder(o) && !isCompletedOrder(o) && !isCanceledOrder(o));
+                  const pixCount = activeKanban.filter(o => o.paymentMethod === 'pix_manual' && o.paymentStatus === 'aguardando_conferencia').length;
+                  const readyCount = activeKanban.filter(o => normalizeOrderStatus(o.status) === 'pronto').length;
+                  const delayedCount = activeKanban.filter(o => orderDelay(o, stageNow, orderAlarmSettings) !== null).length;
+                  return (
+                    [
+                      ['all', 'Todos', activeKanban.length],
+                      ['delayed', 'Atrasados', delayedCount],
+                      ['pix', 'Pix a conferir', pixCount],
+                      ['ready', 'Prontos p/ despacho', readyCount],
+                    ] as const
+                  ).map(([id, label, count]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={kanbanQuickFilter === id}
+                      onClick={() => setKanbanQuickFilter(id)}
+                      className={`min-h-10 inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold border transition active:scale-[0.98] ${
+                        kanbanQuickFilter === id
+                          ? 'bg-[#2b1e0a] border-amber-500/50 text-amber-300'
+                          : 'bg-zinc-900/80 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-white'
+                      }`}
+                    >
+                      <span>{label}</span>
+                      <span className="font-mono text-[11px] tabular-nums text-zinc-400">[{count}]</span>
+                    </button>
+                  ));
+                })()}
+              </div>
             </div>
 
             {/* Etapas do pedido */}
@@ -1631,20 +1778,24 @@ export default function AdminDashboardPage() {
                 { key: 'em_entrega', label: '5. Em Entrega', color: 'border-orange-500/40 text-orange-400' },
               ].map((col) => {
                 const q = ordersSearch.toLowerCase();
-                const colOrders = orders.filter(
-                  (o) =>
-                    !isPickupOrder(o) && !isCompletedOrder(o) && !isCanceledOrder(o) && (o.status === 'pronto' && o.dispatchStatus === 'aceito_aguardando_retirada' ? 'retirada' : normalizeOrderStatus(o.status)) === col.key &&
-                    [
-                      String(o.orderNumber),
-                      o.customerName,
-                      o.phone,
-                      o.address,
-                    ]
-                      .filter(Boolean)
-                      .join(' ')
-                      .toLowerCase()
-                      .includes(q)
-                );
+                const colOrders = orders.filter((o) => {
+                  if (isPickupOrder(o) || isCompletedOrder(o) || isCanceledOrder(o)) return false;
+                  const stageKey = o.status === 'pronto' && o.dispatchStatus === 'aceito_aguardando_retirada' ? 'retirada' : normalizeOrderStatus(o.status);
+                  if (stageKey !== col.key) return false;
+                  if (kanbanQuickFilter === 'delayed' && orderDelay(o, stageNow, orderAlarmSettings) === null) return false;
+                  if (kanbanQuickFilter === 'pix' && !(o.paymentMethod === 'pix_manual' && o.paymentStatus === 'aguardando_conferencia')) return false;
+                  if (kanbanQuickFilter === 'ready' && normalizeOrderStatus(o.status) !== 'pronto') return false;
+                  return [
+                    String(o.orderNumber),
+                    o.customerName,
+                    o.phone,
+                    o.address,
+                  ]
+                    .filter(Boolean)
+                    .join(' ')
+                    .toLowerCase()
+                    .includes(q);
+                });
 
                 return (
                   <div key={col.key} className="bg-zinc-900/50 border border-zinc-800/80 rounded-2xl p-3.5 flex flex-col h-[calc(100vh-210px)] min-h-[680px] w-full">
@@ -1709,7 +1860,7 @@ export default function AdminDashboardPage() {
                           return (
                           <div
                             key={order.id}
-                            className={`p-3.5 rounded-xl border transition duration-150 space-y-2.5 text-xs ${cardTheme}`}
+                            className={`p-3.5 rounded-xl border transition-all duration-200 hover:-translate-y-0.5 space-y-2.5 text-xs ${cardTheme}`}
                           >
                             {/* Barra de Status & SLA de Tempo */}
                             <div className="flex items-center justify-between pb-1.5 border-b border-zinc-800/80">
@@ -2487,76 +2638,299 @@ export default function AdminDashboardPage() {
         )}
 
         {/* ABA 3: VISÃO GERAL */}
-        {activeTab === 'overview' && (
-          <div className="space-y-6">
-            <h2 className="text-xl font-black text-white">Indicadores Operacionais</h2>
+        {activeTab === 'overview' && (() => {
+          const completedOrders = orders.filter(isCompletedOrder);
+          const inProgressOrders = orders.filter(o => !isCompletedOrder(o) && !isCanceledOrder(o));
+          const inRouteOrders = orders.filter(o => o.status === 'em_entrega');
+          const pixPendingOrders = inProgressOrders.filter(o => o.paymentMethod === 'pix_manual' && o.paymentStatus === 'aguardando_conferencia');
+          const totalOrdersCount = Math.max(orders.length, 1);
+          const deliveryCount = orders.filter(o => !isPickupOrder(o) && !isCanceledOrder(o)).length;
+          const pickupCount = orders.filter(o => isPickupOrder(o) && !isCanceledOrder(o)).length;
+          const canceledTotal = orders.filter(isCanceledOrder).length;
+          const pixCount = orders.filter(o => o.paymentMethod === 'pix_manual').length;
+          const cashCount = orders.filter(o => o.paymentMethod === 'cash_delivery').length;
+          const cardCount = orders.filter(o => o.paymentMethod === 'card_terminal').length;
+          const latestOrders = orders.slice(0, 6);
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800">
-                <span className="text-xs text-zinc-500 uppercase font-bold">Faturamento Total</span>
-                <p className="text-2xl font-black text-white mt-1">
-                  R$ {orders.filter(isCompletedOrder).reduce((acc, curr) => acc + curr.total, 0).toFixed(2).replace('.', ',')}
-                </p>
-                <span className="text-[10px] text-emerald-400 mt-1 block">
-                  {orders.filter(isCompletedOrder).length} pedidos concluídos
-                </span>
+          return (
+            <div className="space-y-8">
+              <div>
+                <div className="mb-4 flex items-center gap-3">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-500">Indicadores em tempo real</span>
+                  <span className="h-px flex-1 bg-zinc-800/80" />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('completed')}
+                    className="text-left p-5 rounded-2xl bg-zinc-900/70 border border-zinc-800/90 hover:-translate-y-0.5 hover:border-emerald-500/40 transition-all duration-200 group"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-zinc-400 uppercase font-semibold tracking-wider">Faturamento Concluído</span>
+                      <ArrowRight className="w-4 h-4 text-zinc-500 group-hover:text-emerald-400 group-hover:translate-x-0.5 transition" />
+                    </div>
+                    <p className="text-2xl font-black text-white mt-2">
+                      R$ {completedOrders.reduce((acc, curr) => acc + curr.total, 0).toFixed(2).replace('.', ',')}
+                    </p>
+                    <span className="text-xs font-mono text-emerald-400 mt-1.5 block">
+                      [{completedOrders.length} concluídos] · abrir página
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => { setKanbanQuickFilter('all'); setActiveTab('kanban'); }}
+                    className="text-left p-5 rounded-2xl bg-zinc-900/70 border border-zinc-800/90 hover:-translate-y-0.5 hover:border-amber-500/40 transition-all duration-200 group"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-zinc-400 uppercase font-semibold tracking-wider">Pedidos em Andamento</span>
+                      <ArrowRight className="w-4 h-4 text-zinc-500 group-hover:text-amber-400 group-hover:translate-x-0.5 transition" />
+                    </div>
+                    <p className="text-2xl font-black text-amber-400 mt-2 font-mono tabular-nums">
+                      {inProgressOrders.length}
+                    </p>
+                    <span className="text-xs text-zinc-400 mt-1.5 block">
+                      Ver fila ativa no Kanban
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('logistics')}
+                    className="text-left p-5 rounded-2xl bg-zinc-900/70 border border-zinc-800/90 hover:-translate-y-0.5 hover:border-orange-500/40 transition-all duration-200 group"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-zinc-400 uppercase font-semibold tracking-wider">Entregas em Rota</span>
+                      <ArrowRight className="w-4 h-4 text-zinc-500 group-hover:text-orange-400 group-hover:translate-x-0.5 transition" />
+                    </div>
+                    <p className="text-2xl font-black text-orange-400 mt-2 font-mono tabular-nums">
+                      {inRouteOrders.length}
+                    </p>
+                    <span className="text-xs text-zinc-400 mt-1.5 block">
+                      [{drivers.filter(d => d.presence === 'disponivel').length} entregadores online]
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => { setKanbanQuickFilter('pix'); setActiveTab('kanban'); }}
+                    className="text-left p-5 rounded-2xl bg-zinc-900/70 border border-zinc-800/90 hover:-translate-y-0.5 hover:border-blue-500/40 transition-all duration-200 group"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-zinc-400 uppercase font-semibold tracking-wider">Pix a Conferir</span>
+                      <ArrowRight className="w-4 h-4 text-zinc-500 group-hover:text-blue-400 group-hover:translate-x-0.5 transition" />
+                    </div>
+                    <p className="text-2xl font-black text-blue-400 mt-2 font-mono tabular-nums">
+                      {pixPendingOrders.length}
+                    </p>
+                    <span className="text-xs text-blue-300 mt-1.5 block">
+                      Filtrar pendentes no Kanban
+                    </span>
+                  </button>
+                </div>
               </div>
 
-              <div className="p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800">
-                <span className="text-xs text-zinc-500 uppercase font-bold">Pedidos em Andamento</span>
-                <p className="text-2xl font-black text-amber-400 mt-1">
-                  {orders.filter(o => !isCompletedOrder(o) && !isCanceledOrder(o)).length}
-                </p>
-                <span className="text-[10px] text-zinc-400 mt-1 block">Na fila de preparo e entrega</span>
-              </div>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <section className="rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-5 space-y-4">
+                  <div className="flex items-center gap-3">
+                    <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">Canais e Pagamentos</h3>
+                    <span className="h-px flex-1 bg-zinc-800/80" />
+                  </div>
+                  <div className="space-y-3 text-xs">
+                    {[
+                      ['Entrega domiciliar', deliveryCount, 'bg-amber-500'],
+                      ['Retirada na loja', pickupCount, 'bg-cyan-400'],
+                      ['Cancelados', canceledTotal, 'bg-red-500'],
+                      ['Pagamento via Pix', pixCount, 'bg-emerald-400'],
+                      ['Dinheiro na entrega', cashCount, 'bg-zinc-400'],
+                      ['Maquininha de cartão', cardCount, 'bg-blue-400'],
+                    ].map(([label, count, color]) => {
+                      const pct = Math.round((Number(count) / totalOrdersCount) * 100);
+                      return (
+                        <div key={String(label)} className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="text-zinc-300 font-medium">{label}</span>
+                            <span className="font-mono tabular-nums text-zinc-400">[{count}] · {pct}%</span>
+                          </div>
+                          <div className="h-1.5 rounded-full bg-zinc-950 overflow-hidden">
+                            <div className={`h-full rounded-full ${color} transition-all duration-500`} style={{ width: `${Math.min(100, pct)}%` }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
 
-              <div className="p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800">
-                <span className="text-xs text-zinc-500 uppercase font-bold">Entregas em Rota</span>
-                <p className="text-2xl font-black text-orange-400 mt-1">
-                  {orders.filter(o => o.status === 'em_entrega').length}
-                </p>
-                <span className="text-[10px] text-zinc-400 mt-1 block">Motoboys em trânsito</span>
-              </div>
-
-              <div className="p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800">
-                <span className="text-xs text-zinc-500 uppercase font-bold">Pix a Conferir</span>
-                <p className="text-2xl font-black text-blue-400 mt-1">
-                  {orders.filter(o => o.paymentMethod === 'pix_manual' && o.paymentStatus === 'aguardando_conferencia').length}
-                </p>
-                <span className="text-[10px] text-blue-400 mt-1 block">Requer ação do operador</span>
+                <section className="rounded-2xl border border-zinc-800/90 bg-zinc-900/50 p-5 space-y-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex flex-1 items-center gap-3">
+                      <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">Últimos pedidos</h3>
+                      <span className="h-px flex-1 bg-zinc-800/80" />
+                    </div>
+                    <span className="font-mono text-xs tabular-nums text-zinc-400">[{latestOrders.length}]</span>
+                  </div>
+                  {latestOrders.length === 0 ? (
+                    <p className="py-8 text-center text-xs text-zinc-500">Nenhum pedido registrado até o momento.</p>
+                  ) : (
+                    <div className="space-y-2">
+                      {latestOrders.map((o) => (
+                        <div
+                          key={o.id}
+                          className="flex items-center justify-between gap-3 rounded-xl border border-zinc-800/70 bg-zinc-950/60 px-3.5 py-2.5 text-xs transition hover:border-amber-500/35"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-bold text-white truncate">
+                              #{o.orderNumber} · {o.customerName}
+                            </p>
+                            <p className="text-[11px] text-zinc-400 truncate">{o.itemsSummary}</p>
+                          </div>
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <span className="font-mono font-bold text-zinc-200">
+                              R$ {o.total.toFixed(2).replace('.', ',')}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setDetailOrderId(o.id)}
+                              className="px-2.5 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 font-semibold transition"
+                            >
+                              Detalhes
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* ABA 4: CARDÁPIO */}
-        {activeTab === 'menu' && (
-          <div className="space-y-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="text-xl font-black text-white">Cardápio & Ativação de Sabores</h2>
-                <p className="text-xs text-zinc-400">
-                  Ative ou desative produtos e sabores instantaneamente sem controle de estoque.
-                </p>
-              </div>
-            </div>
+        {activeTab === 'menu' && (() => {
+          const term = menuSearch.trim().toLowerCase();
+          const visibleFlavors = PIZZA_FLAVORS.filter((flv) => {
+            if (menuCategory !== 'todos' && flv.category !== menuCategory) return false;
+            if (!term) return true;
+            return [flv.name, flv.description, flv.category].join(' ').toLowerCase().includes(term);
+          });
+          const pausedCount = PIZZA_FLAVORS.filter((flv) => pausedFlavors[flv.id]).length;
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
-              {PIZZA_FLAVORS.map((flv) => (
-                <div key={flv.id} className="p-4 rounded-xl bg-zinc-900/60 border border-zinc-800 flex items-center justify-between text-xs">
-                  <div>
-                    <h4 className="font-bold text-white">{flv.name}</h4>
-                    <span className="text-zinc-500 text-[10px] uppercase">{flv.category}</span>
-                  </div>
-                  <label className="relative inline-flex items-center cursor-pointer">
-                    <input type="checkbox" defaultChecked className="sr-only peer" />
-                    <div className="w-9 h-5 bg-zinc-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600"></div>
-                  </label>
+          return (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-xl font-black text-white">Cardápio & Ativação de Sabores</h2>
+                  <p className="text-xs text-zinc-400">
+                    Filtre por categoria, busque sabores e alterne a disponibilidade rápida neste painel.
+                  </p>
                 </div>
-              ))}
+                <div className="flex items-center gap-2 font-mono text-xs">
+                  <span className="px-3 py-1.5 rounded-xl bg-zinc-900 border border-zinc-800 text-emerald-400">
+                    [{PIZZA_FLAVORS.length - pausedCount} ativos]
+                  </span>
+                  {pausedCount > 0 && (
+                    <span className="px-3 py-1.5 rounded-xl bg-amber-950/50 border border-amber-700/40 text-amber-300">
+                      [{pausedCount} pausados]
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Categorias do cardápio">
+                  {(
+                    [
+                      ['todos', 'Todos'],
+                      ['tradicional', 'Tradicionais'],
+                      ['especial', 'Especiais'],
+                      ['doce', 'Doces'],
+                    ] as const
+                  ).map(([id, label]) => (
+                    <button
+                      key={id}
+                      type="button"
+                      aria-pressed={menuCategory === id}
+                      onClick={() => setMenuCategory(id)}
+                      className={`min-h-10 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition active:scale-[0.98] ${
+                        menuCategory === id
+                          ? 'bg-[#2b1e0a] border-amber-500/50 text-amber-300'
+                          : 'bg-zinc-900 border-zinc-800 text-zinc-300 hover:border-zinc-700 hover:text-white'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="relative w-full md:max-w-xs">
+                  <Search className="w-4 h-4 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={menuSearch}
+                    onChange={(e) => setMenuSearch(e.target.value)}
+                    placeholder="Buscar sabor..."
+                    className="w-full min-h-10 pl-9 pr-3 py-2 rounded-xl bg-zinc-900 border border-zinc-800 text-xs text-white placeholder-zinc-500 focus:outline-none focus:border-amber-500/60"
+                  />
+                </div>
+              </div>
+
+              {visibleFlavors.length === 0 ? (
+                <div className="p-10 rounded-2xl border border-zinc-800 bg-zinc-900/40 text-center text-xs text-zinc-400">
+                  Nenhum sabor corresponde ao filtro atual.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {visibleFlavors.map((flv) => {
+                    const isPaused = Boolean(pausedFlavors[flv.id]);
+                    return (
+                      <div
+                        key={flv.id}
+                        className={`p-3.5 rounded-2xl border flex items-center justify-between gap-3 text-xs transition-all duration-200 ${
+                          isPaused
+                            ? 'bg-zinc-950/60 border-zinc-800/60 opacity-75'
+                            : 'bg-zinc-900/70 border-zinc-800/90 hover:-translate-y-0.5 hover:border-amber-500/40'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <img
+                            src={flv.image}
+                            alt={flv.name}
+                            width={48}
+                            height={48}
+                            loading="lazy"
+                            className="h-12 w-12 rounded-xl object-cover shrink-0 border border-zinc-800"
+                          />
+                          <div className="min-w-0">
+                            <h4 className="font-bold text-white truncate">{flv.name}</h4>
+                            <div className="flex items-center gap-2 mt-0.5">
+                              <span className="text-zinc-400 text-[10px] uppercase">{flv.category}</span>
+                              <span className="font-mono text-[11px] font-bold text-amber-400">
+                                R$ {flv.prices.broto.toFixed(2).replace('.', ',')}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                        <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                          <input
+                            type="checkbox"
+                            checked={!isPaused}
+                            onChange={() =>
+                              setPausedFlavors((prev) => ({ ...prev, [flv.id]: !prev[flv.id] }))
+                            }
+                            aria-label={`Alternar disponibilidade de ${flv.name}`}
+                            className="sr-only peer"
+                          />
+                          <div className="w-10 h-5 bg-zinc-800 rounded-full peer peer-checked:after:translate-x-5 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-600" />
+                        </label>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* ABA 5: CONFIGURAÇÕES — ENTREGADORES E DESPACHO */}
         {activeTab === 'settings' && (
@@ -3201,6 +3575,7 @@ export default function AdminDashboardPage() {
           );
         })()}
 
+      </div>
       </main>
 
       {/* MODAL / DRAWER INTEGRADO DE DESPACHO (SELEÇÃO DE 1 OU MÚLTIPLOS PEDIDOS) */}

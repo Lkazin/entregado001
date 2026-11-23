@@ -65,6 +65,8 @@ export default function CategoryGrid() {
                 <img
                   src={cat.image}
                   alt={cat.title}
+                  loading="lazy"
+                  decoding="async"
                   className="absolute inset-0 w-full h-full object-cover group-hover:scale-110 transition duration-700"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-pizza-black via-pizza-black/60 to-pizza-black/20" />
