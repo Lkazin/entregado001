@@ -21,8 +21,9 @@ import AdminModalLayer from '@/components/AdminModalLayer';
 import CustomerRatingsAdminPanel from '@/components/CustomerRatingsAdminPanel';
 import CustomerTrackingSettings from '@/components/CustomerTrackingSettings';
 import StorePickupOrders from '@/components/StorePickupOrders';
+import CompletedOrdersPanel from '@/components/CompletedOrdersPanel';
 import { isPickupOrder } from '@/lib/order-fulfillment';
-import PremiumKitPanel from '@/components/PremiumKitPanel';
+import { normalizeOrderStatus, timelineStoreKey } from '@/lib/logistics/order-timeline';
 import OrderStageTiming from '@/components/OrderStageTiming';
 import OrderDelayAlerts, { OrderDelayBadge, useOrderAlarmSettings } from '@/components/OrderDelayAlerts';
 import { orderDelay } from '@/lib/order-delay-alerts';
@@ -158,19 +159,15 @@ const STATUS_HIERARCHY: Record<string, number> = {
   'cancelado': 99
 };
 
+const isCompletedOrder = (order: Pick<AdminOrder, 'status'>): boolean =>
+  normalizeOrderStatus(order.status) === 'concluido';
+
+const isCanceledOrder = (order: Pick<AdminOrder, 'status'>): boolean =>
+  normalizeOrderStatus(order.status) === 'cancelado';
+
 export default function AdminDashboardPage() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
-  const [activeTab, setActiveTabState] = useState<'overview' | 'kanban' | 'menu' | 'logistics' | 'settings' | 'canceled' | 'first_access' | 'customers' | 'ratings' | 'premium_kit' | 'store_pickup'>('kanban');
-  const [kitLab, setKitLab] = useState<{ storeId: string } | null>(null);
-  useEffect(() => {
-    if (!isAuthenticated) { setKitLab(null); return; }
-    const controller = new AbortController();
-    void fetch('/api/admin/kit-lab', { headers: getAdminHeaders(), cache: 'no-store', signal: controller.signal })
-      .then(async response => response.ok ? response.json() : null)
-      .then(data => { if (!controller.signal.aborted) setKitLab(data?.enabled === true && data.mode === 'planning' && typeof data.storeId === 'string' ? { storeId: data.storeId } : null); })
-      .catch(() => { if (!controller.signal.aborted) setKitLab(null); });
-    return () => controller.abort();
-  }, [isAuthenticated]);
+  const [activeTab, setActiveTabState] = useState<'overview' | 'kanban' | 'menu' | 'logistics' | 'settings' | 'completed' | 'canceled' | 'first_access' | 'customers' | 'ratings' | 'store_pickup'>('kanban');
   const [navigationOpen, setNavigationOpen] = useState(false);
   const navigationButtonRef = React.useRef<HTMLButtonElement>(null);
   const tvRequestedRef = React.useRef(false);
@@ -184,7 +181,7 @@ export default function AdminDashboardPage() {
   useEffect(() => {
     const restore = () => {
       const tab = new URL(window.location.href).searchParams.get('section');
-      const valid = ['overview', 'kanban', 'menu', 'logistics', 'settings', 'canceled', 'first_access', 'customers', 'ratings', 'premium_kit', 'store_pickup'];
+      const valid = ['overview', 'kanban', 'menu', 'logistics', 'settings', 'completed', 'canceled', 'first_access', 'customers', 'ratings', 'store_pickup'];
       setActiveTabState(valid.includes(tab || '') ? tab as typeof activeTab : 'kanban');
       tvRequestedRef.current = false;
       setIsHeaderCollapsed(false); setNavigationOpen(false);
@@ -568,8 +565,13 @@ export default function AdminDashboardPage() {
       const response = await fetch('/api/orders', {method:'PATCH',headers:getAdminHeaders(),body:JSON.stringify({orderId,status:nextStatus})});
       const data = await response.json().catch(() => ({}));
       if (!response.ok || data.success !== true) throw new Error(data.error || 'Não foi possível confirmar a alteração do pedido.');
-      applyLocalOrders(previous => previous.map(order => order.id === orderId && order.status === currentStatus ? {...order,status:nextStatus} : order));
-      if (data.automaticDispatch && data.automaticDispatch.status !== 'disabled') setDispatchAlert(data.automaticDispatch.message);
+      applyLocalOrders(previous => previous.map(order => order.id === orderId && order.status === currentStatus ? {...order,status:nextStatus,...(nextStatus === 'concluido' ? {deliveredAt: order.deliveredAt || new Date().toISOString()} : {})} : order));
+      if (data.automaticDispatch && data.automaticDispatch.status !== 'disabled') {
+        setDispatchAlert(data.automaticDispatch.message);
+      } else if (nextStatus === 'concluido') {
+        setDispatchAlert('Pedido concluído e movido para a aba Concluídos.');
+        setTimeout(() => setDispatchAlert(null), 4000);
+      }
     } catch (error) {
       setDispatchAlert(error instanceof Error ? error.message : 'Não foi possível atualizar. Confira a conexão e consulte o pedido antes de tentar novamente.');
     } finally {
@@ -1344,6 +1346,14 @@ export default function AdminDashboardPage() {
             >
               Ver Site Público
             </Link>
+            {timelineStoreKey(storeSettings.storeId) === 'store_bella_pizza' && (
+              <Link
+                href="/admin/laboratorio"
+                className="px-3 py-1.5 rounded-lg bg-fuchsia-950/70 hover:bg-fuchsia-900 border border-fuchsia-700/50 text-xs font-bold text-fuchsia-200 hover:text-white transition"
+              >
+                Laboratório Bela Pizza
+              </Link>
+            )}
             <button
               type="button"
               onClick={() => setActiveTab('first_access')}
@@ -1381,7 +1391,20 @@ export default function AdminDashboardPage() {
             }`}
           >
             <ShoppingCart className="w-4 h-4" />
-            <span>Pedidos ({orders.filter(o => o.status !== 'concluido' && o.status !== 'cancelado').length}) {delayedOrderCount > 0 && <span className="ml-1 rounded-full bg-red-950 px-2 py-0.5 text-xs text-red-200">{delayedOrderCount} atrasados</span>}</span>
+            <span>Pedidos ({orders.filter(o => !isCompletedOrder(o) && !isCanceledOrder(o)).length}) {delayedOrderCount > 0 && <span className="ml-1 rounded-full bg-red-950 px-2 py-0.5 text-xs text-red-200">{delayedOrderCount} atrasados</span>}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-current={activeTab === 'completed' ? 'page' : undefined} onClick={() => setActiveTab('completed')}
+            className={`px-4 py-2 rounded-xl flex items-center gap-2 transition ${
+              activeTab === 'completed'
+                ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/30'
+                : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'
+            }`}
+          >
+            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            <span>Concluídos ({orders.filter(isCompletedOrder).length})</span>
           </button>
 
           <button
@@ -1472,14 +1495,12 @@ export default function AdminDashboardPage() {
             <XCircle className="w-4 h-4 text-red-400" />
             <span>Pedidos Cancelados ({orders.filter(o => o.status === 'cancelado').length})</span>
           </button>
-          <button type="button" aria-current={activeTab === 'store_pickup' ? 'page' : undefined} onClick={() => setActiveTab('store_pickup')} className="rounded-xl px-4 py-2 text-cyan-200 hover:bg-zinc-800">Retirada na loja ({orders.filter(o => isPickupOrder(o) && !['concluido','cancelado'].includes(o.status)).length})</button>
-          {kitLab && <button type="button" aria-current={activeTab === 'premium_kit' ? 'page' : undefined} onClick={() => setActiveTab('premium_kit')} className={`px-4 py-2 rounded-xl flex items-center gap-2 transition ${activeTab === 'premium_kit' ? 'bg-fuchsia-700 text-white' : 'text-zinc-400 hover:text-white hover:bg-zinc-800/60'}`}>
-            <Package className="h-4 w-4" /><span>Kit Premium · Implantação</span>
-          </button>}
+          <button type="button" aria-current={activeTab === 'store_pickup' ? 'page' : undefined} onClick={() => setActiveTab('store_pickup')} className="rounded-xl px-4 py-2 text-cyan-200 hover:bg-zinc-800">Retirada na loja ({orders.filter(o => isPickupOrder(o) && !isCompletedOrder(o) && !isCanceledOrder(o)).length})</button>
+          {timelineStoreKey(storeSettings.storeId) === 'store_bella_pizza' && <Link href="/admin/laboratorio" className="rounded-xl px-4 py-2 text-fuchsia-200 hover:bg-zinc-800">Laboratório Bela Pizza</Link>}
         </nav>
         </AdminNavigationDrawer>
         <div className="mt-3 border-t border-zinc-800 pt-3 text-sm font-bold text-zinc-200">
-          {{ store_pickup: 'Pedidos para retirar na loja', kanban: 'Pedidos', logistics: 'Logística e entregadores', overview: 'Visão geral e relatórios', menu: 'Cardápio e preços', settings: 'Configurações', customers: 'Clientes e endereços', ratings: 'Avaliações dos clientes', canceled: 'Pedidos cancelados', first_access: 'Cadastrar entregador', premium_kit: 'Kit NovaesWeb Entregador · Implantação' }[activeTab]}
+          {{ store_pickup: 'Pedidos para retirar na loja', kanban: 'Pedidos', completed: 'Concluídos', logistics: 'Logística e entregadores', overview: 'Visão geral e relatórios', menu: 'Cardápio e preços', settings: 'Configurações', customers: 'Clientes e endereços', ratings: 'Avaliações dos clientes', canceled: 'Pedidos cancelados', first_access: 'Cadastrar entregador' }[activeTab]}
         </div>
       </header>
 
@@ -1497,7 +1518,14 @@ export default function AdminDashboardPage() {
         
         {/* ABA 1: KANBAN DE PEDIDOS */}
         {activeTab === 'store_pickup' && <StorePickupOrders orders={orders.filter(isPickupOrder)} now={stageNow} onDetails={setDetailOrderId} onCancel={id => {const order = orders.find(o => o.id === id); if (order) handleOpenCancelModal(order);}} onStatus={async (orderId, status) => { const response = await fetch('/api/orders', {method:'PATCH', headers:getAdminHeaders(), body:JSON.stringify({orderId,status})}); const data = await response.json().catch(() => ({})); if (!response.ok || data.success !== true) throw new Error(data.error || 'Não foi possível confirmar a retirada.'); await fetchData(true); }} />}
-        {activeTab === 'premium_kit' && (kitLab ? <PremiumKitPanel storeId={kitLab.storeId} /> : <section className="rounded-2xl border border-zinc-800 bg-zinc-900 p-6 text-zinc-300"><h2 className="font-bold text-white">Área de implantação NovaesWeb</h2><p className="mt-2 text-sm">Disponível somente no laboratório autorizado. Esta área não ativa o Kit nem modifica lojas.</p></section>)}
+        {activeTab === 'completed' && (
+          <CompletedOrdersPanel
+            orders={orders.filter(isCompletedOrder)}
+            now={stageNow}
+            onDetails={setDetailOrderId}
+            onPrint={(order) => printThermalOrder(order, paperWidth)}
+          />
+        )}
         {activeTab === 'customers' && <CustomerAdminPanel getHeaders={getAdminHeaders} />}
         {activeTab === 'ratings' && <CustomerRatingsAdminPanel getHeaders={getAdminHeaders} />}
         {activeTab === 'kanban' && (
@@ -1601,12 +1629,11 @@ export default function AdminDashboardPage() {
                 { key: 'pronto', label: '3. Despacho', color: 'border-purple-500/40 text-purple-400' },
                 { key: 'retirada', label: '4. Retirada', color: 'border-cyan-500/40 text-cyan-400' },
                 { key: 'em_entrega', label: '5. Em Entrega', color: 'border-orange-500/40 text-orange-400' },
-                { key: 'concluido', label: '6. Concluídos', color: 'border-emerald-500/40 text-emerald-400' },
               ].map((col) => {
                 const q = ordersSearch.toLowerCase();
                 const colOrders = orders.filter(
                   (o) =>
-                    !isPickupOrder(o) && (o.status === 'pronto' && o.dispatchStatus === 'aceito_aguardando_retirada' ? 'retirada' : o.status) === col.key &&
+                    !isPickupOrder(o) && !isCompletedOrder(o) && !isCanceledOrder(o) && (o.status === 'pronto' && o.dispatchStatus === 'aceito_aguardando_retirada' ? 'retirada' : normalizeOrderStatus(o.status)) === col.key &&
                     [
                       String(o.orderNumber),
                       o.customerName,
@@ -2468,17 +2495,17 @@ export default function AdminDashboardPage() {
               <div className="p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800">
                 <span className="text-xs text-zinc-500 uppercase font-bold">Faturamento Total</span>
                 <p className="text-2xl font-black text-white mt-1">
-                  R$ {orders.filter(o => o.status === 'concluido').reduce((acc, curr) => acc + curr.total, 0).toFixed(2).replace('.', ',')}
+                  R$ {orders.filter(isCompletedOrder).reduce((acc, curr) => acc + curr.total, 0).toFixed(2).replace('.', ',')}
                 </p>
                 <span className="text-[10px] text-emerald-400 mt-1 block">
-                  {orders.filter(o => o.status === 'concluido').length} pedidos concluídos
+                  {orders.filter(isCompletedOrder).length} pedidos concluídos
                 </span>
               </div>
 
               <div className="p-5 rounded-2xl bg-zinc-900/60 border border-zinc-800">
                 <span className="text-xs text-zinc-500 uppercase font-bold">Pedidos em Andamento</span>
                 <p className="text-2xl font-black text-amber-400 mt-1">
-                  {orders.filter(o => o.status !== 'concluido' && o.status !== 'cancelado').length}
+                  {orders.filter(o => !isCompletedOrder(o) && !isCanceledOrder(o)).length}
                 </p>
                 <span className="text-[10px] text-zinc-400 mt-1 block">Na fila de preparo e entrega</span>
               </div>

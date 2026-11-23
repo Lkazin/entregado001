@@ -664,6 +664,9 @@ export async function PATCH(req: NextRequest) {
       if (pickup) {
         Object.assign(changes,{driverId:null,driverName:null,assignedDriverName:null,offerGroupId:null,dispatchStatus:(status || previousStatus) === 'concluido' ? 'concluido' : 'disponivel'});
         if (status === 'concluido') changes.collectedAt = current[orderIndex].collectedAt || new Date().toISOString();
+      } else if (status === 'concluido') {
+        changes.deliveredAt = current[orderIndex].deliveredAt || new Date().toISOString();
+        changes.dispatchStatus = current[orderIndex].dispatchStatus === 'entregue' ? 'entregue' : 'concluido';
       }
       current[orderIndex] = await persistOrderProjection(current[orderIndex], patchStoreId, changes);
       await persistOrders(current, patchStoreId);
